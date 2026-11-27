@@ -179,6 +179,80 @@ static Boolean CFURLStat(CFURLRef url, struct stat *info) {
     return false;
 }
 
+static Boolean CFURLLstat(CFURLRef url, struct stat *info) {
+    UInt8 path[PATH_MAX] = { 0 };
+
+    if (CFURLGetFileSystemRepresentation(url, true, path, PATH_MAX))
+    {
+        return lstat((const char *)path, info) != -1;
+    }
+
+    return false;
+}
+
+// Directory extensions that macOS (with Xcode installed) declares as package
+// types: Finder shows such a directory as one item and NSURLIsPackageKey is
+// YES for it. Frameworks are bundles but not packages.
+static Boolean CFURLHasPackageExtension(CFURLRef url)
+{
+    static const char *const extensions[] = {
+        "app", "appex", "bundle", "plugin", "kext", "xpc", "prefPane",
+        "qlgenerator", "mdimporter", "saver", "wdgt", "component",
+        "colorPicker", "service", "systemextension", "ideplugin", "xcplugin",
+        "dvtplugin", "docset", "dSYM", "pkg", "mpkg", "rtfd", "scptd", "nib",
+        "storyboardc", "xcodeproj", "xcworkspace", "playground", "xcarchive",
+        "xcappdata", "xcresult", "xcdatamodel", "xcdatamodeld",
+        "xcmappingmodel", "photoslibrary", "logarchive",
+    };
+    CFStringRef extension = CFURLCopyPathExtension(url);
+    char buffer[64];
+    Boolean found = false;
+
+    if (extension == NULL)
+        return false;
+    if (CFStringGetCString(extension, buffer, sizeof(buffer), kCFStringEncodingUTF8))
+    {
+        for (size_t i = 0; i < sizeof(extensions) / sizeof(extensions[0]); i++)
+        {
+            if (strcasecmp(buffer, extensions[i]) == 0)
+            {
+                found = true;
+                break;
+            }
+        }
+    }
+    CFRelease(extension);
+    return found;
+}
+
+// The mount point holding path (the topmost directory on the same device),
+// written over path. Returns false if path cannot be examined.
+static Boolean CFURLFindVolumePath(char *path)
+{
+    struct stat info, parentInfo;
+
+    if (stat(path, &info) == -1)
+        return false;
+    while (strcmp(path, "/") != 0)
+    {
+        char parent[PATH_MAX];
+        char *slash;
+
+        strlcpy(parent, path, sizeof(parent));
+        slash = strrchr(parent, '/');
+        if (slash == NULL)
+            break;
+        if (slash == parent)
+            slash[1] = '\0';
+        else
+            *slash = '\0';
+        if (stat(parent, &parentInfo) == -1 || parentInfo.st_dev != info.st_dev)
+            break;
+        strlcpy(path, parent, PATH_MAX);
+    }
+    return true;
+}
+
 static pthread_mutex_t resInfoLock = PTHREAD_MUTEX_INITIALIZER;
 
 static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErrorRef *error)
@@ -231,8 +305,8 @@ static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErro
     }
     else if (CFEqual(key, kCFURLIsSymbolicLinkKey))
     {
-        // Key for determining whether the resource is a directory, returned as a CFBoolean object.
-        if (CFURLStat(url, &info))
+        // Key for determining whether the resource is a symbolic link, returned as a CFBoolean object.
+        if (CFURLLstat(url, &info))
         {
             value = S_ISLNK(info.st_mode) ? kCFBooleanTrue : kCFBooleanFalse;
         }
@@ -243,11 +317,38 @@ static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErro
     }
     else if (CFEqual(key, kCFURLIsVolumeKey))
     {
-        // is this doable?
+        // Whether the resource is the root directory of a volume: a mount
+        // point (its parent is on another device), or "/".
+        UInt8 path[PATH_MAX] = { 0 };
+
+        if (CFURLStat(url, &info) && CFURLGetFileSystemRepresentation(url, true, path, PATH_MAX))
+        {
+            char volume[PATH_MAX];
+
+            strlcpy(volume, (const char *)path, sizeof(volume));
+            if (CFURLFindVolumePath(volume))
+                value = strcmp(volume, (const char *)path) == 0 ? kCFBooleanTrue : kCFBooleanFalse;
+            else
+                posixError(error);
+        }
+        else
+        {
+            posixError(error);
+        }
     }
     else if (CFEqual(key, kCFURLIsPackageKey))
     {
-        // is this doable?
+        // Whether the resource is a directory that macOS presents as a
+        // single file (an application, a document package such as an Xcode
+        // project). Xcode needs an answer for every directory it adds.
+        if (CFURLStat(url, &info))
+        {
+            value = S_ISDIR(info.st_mode) && CFURLHasPackageExtension(url) ? kCFBooleanTrue : kCFBooleanFalse;
+        }
+        else
+        {
+            posixError(error);
+        }
     }
     else if (CFEqual(key, kCFURLIsSystemImmutableKey))
     {
@@ -278,13 +379,14 @@ static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErro
         CFStringRef lastPathComp = CFURLCopyLastPathComponent(url);
         Boolean isHidden = false;
 
-        if (CFStringGetLength(lastPathComp) > 0)
+        if (lastPathComp != NULL && CFStringGetLength(lastPathComp) > 0)
         {
             isHidden = CFStringGetCharacterAtIndex(lastPathComp, 0) == '.';
         }
 
         value = isHidden ? kCFBooleanTrue : kCFBooleanFalse;
-        CFRelease(lastPathComp);
+        if (lastPathComp != NULL)
+            CFRelease(lastPathComp);
     }
     else if (CFEqual(key, kCFURLHasHiddenExtensionKey))
     {
@@ -358,7 +460,17 @@ static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErro
     }
     else if (CFEqual(key, kCFURLVolumeURLKey))
     {
-        // is this doable?
+        // The root directory of the volume the resource is on.
+        UInt8 path[PATH_MAX] = { 0 };
+
+        if (CFURLGetFileSystemRepresentation(url, true, path, PATH_MAX) && CFURLFindVolumePath((char *)path))
+        {
+            value = CFURLCreateFromFileSystemRepresentation(kCFAllocatorDefault, path, strlen((const char *)path), true);
+        }
+        else
+        {
+            posixError(error);
+        }
     }
     else if (CFEqual(key, kCFURLTypeIdentifierKey))
     {
@@ -396,10 +508,21 @@ static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErro
             return NULL;
         }
         
+        // Directories that are not packages are folders whatever their
+        // name; anything without an extension is plain data (macOS gives
+        // public.folder and public.data).
         CFStringRef extension = CFURLCopyPathExtension(url);
-        value = UTTypeCreatePreferredIdentifierForTag(*tagType, extension, NULL); 
+        Boolean isDirectory = CFURLStat(url, &info) && S_ISDIR(info.st_mode);
 
-        CFRelease(extension);
+        if (isDirectory && (extension == NULL || !CFURLHasPackageExtension(url)))
+            value = CFRetain(CFSTR("public.folder"));
+        else if (extension == NULL || CFStringGetLength(extension) == 0)
+            value = CFRetain(CFSTR("public.data"));
+        else
+            value = UTTypeCreatePreferredIdentifierForTag(*tagType, extension, NULL);
+
+        if (extension != NULL)
+            CFRelease(extension);
     }
     else if (CFEqual(key, kCFURLLocalizedTypeDescriptionKey))
     {
@@ -432,11 +555,28 @@ static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErro
         // This identifier can be used to determine equality between file system resources with the CFEqual function. Two resources are equal if they have the same file-system path or if their paths link to the same inode on the same file system.
         // The value of this identifier is not persistent across system restarts.
         // Available in iOS 5.0 and later.
-
+        if (CFURLStat(url, &info))
+        {
+            uint64_t identifier[2] = { (uint64_t)info.st_dev, (uint64_t)info.st_ino };
+            value = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)identifier, sizeof(identifier));
+        }
+        else
+        {
+            posixError(error);
+        }
     }
     else if (CFEqual(key, kCFURLVolumeIdentifierKey))
     {
-        
+        // The device the resource is on: equal for resources on the same volume.
+        if (CFURLStat(url, &info))
+        {
+            int64_t device = (int64_t)info.st_dev;
+            value = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt64Type, &device);
+        }
+        else
+        {
+            posixError(error);
+        }
     }
     else if (CFEqual(key, kCFURLPreferredIOBlockSizeKey))
     {
@@ -497,6 +637,24 @@ static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErro
     else if (CFEqual(key, kCFURLFileResourceTypeKey))
     {
         // Key for the resource’s object type, returned as a CFString object. See “File Resource Types” for possible values.
+        if (CFURLLstat(url, &info))
+        {
+            switch (info.st_mode & S_IFMT)
+            {
+                case S_IFIFO: value = kCFURLFileResourceTypeNamedPipe; break;
+                case S_IFCHR: value = kCFURLFileResourceTypeCharacterSpecial; break;
+                case S_IFDIR: value = kCFURLFileResourceTypeDirectory; break;
+                case S_IFBLK: value = kCFURLFileResourceTypeBlockSpecial; break;
+                case S_IFREG: value = kCFURLFileResourceTypeRegular; break;
+                case S_IFLNK: value = kCFURLFileResourceTypeSymbolicLink; break;
+                case S_IFSOCK: value = kCFURLFileResourceTypeSocket; break;
+                default: value = kCFURLFileResourceTypeUnknown; break;
+            }
+        }
+        else
+        {
+            posixError(error);
+        }
     }
     else if (CFEqual(key, kCFURLVolumeAvailableCapacityKey))
     {
