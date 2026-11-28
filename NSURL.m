@@ -698,6 +698,25 @@ static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErro
             }
         }
     }
+    else if (CFEqual(key, kCFURLFileSizeKey) || CFEqual(key, kCFURLTotalFileSizeKey) ||
+             CFEqual(key, kCFURLFileAllocatedSizeKey) || CFEqual(key, kCFURLTotalFileAllocatedSizeKey))
+    {
+        // The file's size in bytes (or the space it takes on disk), as a
+        // CFNumber; not available for a directory.
+        if (CFURLStat(url, &info))
+        {
+            if (!S_ISDIR(info.st_mode))
+            {
+                long long size = (CFEqual(key, kCFURLFileSizeKey) || CFEqual(key, kCFURLTotalFileSizeKey))
+                    ? (long long)info.st_size : (long long)info.st_blocks * 512;
+                value = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongLongType, &size);
+            }
+        }
+        else
+        {
+            posixError(error);
+        }
+    }
 
     return value;
 }
@@ -808,10 +827,24 @@ Boolean CFURLCopyResourcePropertyForKey(CFURLRef url, CFStringRef key, void *pro
 
     CFMutableDictionaryRef resourceInfo = CFURLResourceInfo(url);
     CFTypeRef value = (CFTypeRef)CFDictionaryGetValue(resourceInfo, key);
+    Boolean failed = false;
 
     if (value == NULL)
     {
-        value = CFURLCreatePropertyForKey(url, key, error);
+        CFErrorRef localError = NULL;
+        value = CFURLCreatePropertyForKey(url, key, &localError);
+        if (localError != NULL)
+        {
+            failed = true;
+            if (error != NULL)
+            {
+                *error = localError;
+            }
+            else
+            {
+                CFRelease(localError);
+            }
+        }
     }
     else
     {
@@ -831,7 +864,9 @@ Boolean CFURLCopyResourcePropertyForKey(CFURLRef url, CFStringRef key, void *pro
         return true;
     }
 
-    return false;
+    // A property this resource does not have (or that is not supported) is
+    // no error: true with a NULL value, as on macOS.
+    return !failed;
 }
 
 CFDictionaryRef CFURLCopyResourcePropertiesForKeys(CFURLRef url, CFArrayRef keys, CFErrorRef *error)
