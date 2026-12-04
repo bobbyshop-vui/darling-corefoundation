@@ -5,14 +5,10 @@
 //  Copyright (c) 2014 Apportable. All rights reserved.
 //
 
-#import <objc/runtime.h>
 #import <Foundation/NSLocale.h>
 
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
-#import <Foundation/NSCoder.h>
-#import <Foundation/NSException.h>
-#import <Foundation/NSString.h>
 #import "NSObjectInternal.h"
 #import "ForFoundationOnly.h"
 
@@ -164,7 +160,7 @@ NSString *const NSLocaleVariantCodeKey = @"kCFLocaleVariantCodeKey";
 
 + (BOOL)supportsSecureCoding
 {
-    return YES;
+    return NO;
 }
 
 + (id)allocWithZone:(NSZone *)zone
@@ -213,30 +209,13 @@ NSString *const NSLocaleVariantCodeKey = @"kCFLocaleVariantCodeKey";
 
 - (void)encodeWithCoder:(NSCoder *)coder
 {
-    if (![coder allowsKeyedCoding])
-    {
-        [NSException raise:NSInvalidArgumentException format:@"NSLocale does not support non keyed coders"];
-        return;
-    }
-    [coder encodeObject:[self localeIdentifier] forKey:@"NS.identifier"];
+    return;
 }
 
-// self is the shared placeholder from +allocWithZone:, which must not be released.
 - (id)initWithCoder:(NSCoder *)aDecoder
 {
-    if (![aDecoder allowsKeyedCoding])
-    {
-        [NSException raise:NSInvalidArgumentException format:@"NSLocale does not support non keyed coders"];
-        return nil;
-    }
-    NSString *identifier = [aDecoder decodeObjectOfClass:objc_lookUpClass("NSString") forKey:@"NS.identifier"];
-    // Archived property-list values are not checked against the classes passed to
-    // -decodeObjectOfClass:forKey:, so the identifier's type is checked here.
-    if (![identifier isKindOfClass:objc_lookUpClass("NSString")])
-    {
-        return nil;
-    }
-    return [self initWithLocaleIdentifier:identifier];
+    [self release];
+    return nil;
 }
 
 - (id)copyWithZone:(NSZone *)zone
@@ -282,9 +261,8 @@ NSString *const NSLocaleVariantCodeKey = @"kCFLocaleVariantCodeKey";
 
 - (id)_prefs
 {
-    // Must not dispatch: __CFLocaleGetPrefs would call -_prefs again.
-    extern CFDictionaryRef __CFLocaleGetPrefsNoDispatch(CFLocaleRef locale);
-    return (id)__CFLocaleGetPrefsNoDispatch((CFLocaleRef)self);
+    extern CFDictionaryRef __CFLocaleGetPrefs(CFLocaleRef locale);
+    return (id)__CFLocaleGetPrefs((CFLocaleRef)self);
 }
 
 - (id)initWithLocaleIdentifier:(NSString *)identifier

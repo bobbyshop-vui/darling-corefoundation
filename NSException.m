@@ -22,30 +22,14 @@
 typedef id (*objc_exception_preprocessor)(id exception);
 extern objc_exception_preprocessor objc_setExceptionPreprocessor(objc_exception_preprocessor fn);
 
-// The preprocessor sees every object passed to objc_exception_throw: any object, including root
-// classes that do not implement isKindOfClass: (they must still handle retain and release). nil is
-// not an NSException either.
-// Mirrors objectIsKindOfNSException in FoundationExceptions.m (i386 only, static) and
-// objectIsNSException in darling-foundation src/NSException.m; not shared because neither is
-// exported as SPI and the i386 file is left untouched.
-static BOOL __exceptionIsNSException(id exception)
-{
-    if (!class_respondsToSelector(object_getClass(exception), @selector(isKindOfClass:))) {
-        return NO;
-    }
-    return [exception isKindOfClass: [NSException class]];
-}
-
-static id __exceptionPreprocess(id exception)
+static NSException *__exceptionPreprocess(NSException *exception)
 {
     // this is quite expensive (1/3 sec lag), when it can be made more performant (under 1/60 sec) this should be re-enabled
     // UPDATE(facekapow): i've re-enabled this even though nothing has really changed in the code, but from limited testing
     //                    it seems that this is pretty performant. besides, exceptions are just that: *exceptions*.
     //                    you shouldn't be constantly throwing around exceptions.
 #if 1
-    if (__exceptionIsNSException(exception)) {
-        [(NSException *) exception _installStackTraceKeyIfNeeded];
-    }
+    [exception _installStackTraceKeyIfNeeded];
 #endif
     return exception;
 }
@@ -63,6 +47,16 @@ NSString *const NSRangeException = @"NSRangeException";
 NSString *const NSInvalidArgumentException = @"NSInvalidArgumentException";
 NSString *const NSInternalInconsistencyException = @"NSInternalInconsistencyException";
 NSString *const NSMallocException = @"NSMallocException";
+NSString *const NSObjectInaccessibleException = @"NSObjectInaccessibleException";
+NSString *const NSObjectNotAvailableException = @"NSObjectNotAvailableException";
+NSString *const NSDestinationInvalidException = @"NSDestinationInvalidException";
+NSString *const NSPortTimeoutException = @"NSPortTimeoutException";
+NSString *const NSInvalidSendPortException = @"NSInvalidSendPortException";
+NSString *const NSInvalidReceivePortException = @"NSInvalidReceivePortException";
+NSString *const NSPortSendException = @"NSPortSendException";
+NSString *const NSPortReceiveException = @"NSPortReceiveException";
+NSString *const NSCharacterConversionException = @"NSCharacterConversionException";
+NSString *const NSFileHandleOperationException = @"NSFileHandleOperationException";
 
 @implementation NSException
 
@@ -169,51 +163,28 @@ NSString *const NSMallocException = @"NSMallocException";
         CFNumberRef returnAddresses[128] = { nil };
 
         int count = backtrace(stack, sizeof(stack) / sizeof(stack[0]));
-        if (count <= 1) {
-            callStackSymbols = [[NSArray alloc] init];
-            NSArray *callStackReturnAddresses = [[NSArray alloc] init];
-            _reserved[@"callStackSymbols"] = callStackSymbols;
-            _reserved[@"callStackReturnAddresses"] = callStackReturnAddresses;
-            [callStackSymbols release];
-            [callStackReturnAddresses release];
-            return YES;
-        }
         char **sym = backtrace_symbols(stack, count);
         if (sym == NULL) {
             return NO;
         }
 
         // Make sure to skip this frame since it is just an instantiator.
-        int validCount = 0;
         for (int i = 1; i < count; i++) {
-            CFNumberRef addr = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongType, &stack[i]);
-            CFStringRef s = (sym[i] != NULL)
-                ? CFStringCreateWithCString(kCFAllocatorDefault, sym[i], kCFStringEncodingUTF8)
-                : NULL;
-            if (s == NULL) {
-                s = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("%p"), stack[i]);
-            }
-            if (addr != NULL && s != NULL) {
-                returnAddresses[validCount] = addr;
-                symbols[validCount] = s;
-                validCount++;
-            } else {
-                if (addr != NULL) CFRelease(addr);
-                if (s != NULL) CFRelease(s);
-            }
+            returnAddresses[i - 1] = CFNumberCreate(kCFAllocatorDefault, kCFNumberLongType, &stack[i]);
+            symbols[i - 1] = CFStringCreateWithCString(kCFAllocatorDefault, sym[i], kCFStringEncodingUTF8);
         }
 
         free(sym);
         callStackSymbols = [[NSArray alloc] initWithObjects: (id *) symbols
-                                                      count: validCount];
+                                                      count: count - 1];
         NSArray *callStackReturnAddresses = [[NSArray alloc] initWithObjects: (id *) returnAddresses
-                                                                       count: validCount];
+                                                                       count: count - 1];
         _reserved[@"callStackSymbols"] = callStackSymbols;
         _reserved[@"callStackReturnAddresses"] = callStackReturnAddresses;
 
-        for (int i = 0; i < validCount; i++) {
-            CFRelease(returnAddresses[i]);
-            CFRelease(symbols[i]);
+        for (int i = 1; i < count; i++) {
+            CFRelease(returnAddresses[i - 1]);
+            CFRelease(symbols[i - 1]);
         }
 
         [callStackSymbols release];

@@ -9,8 +9,6 @@
 #import "NSObjectInternal.h"
 #import <objc/runtime.h>
 
-extern Boolean _CFAttributedStringIsMutable(CFAttributedStringRef aStr);
-
 // These are in Foundation
 /*
 @implementation NSAttributedString
@@ -43,11 +41,9 @@ static BOOL _rangeCheckRange(__NSCFAttributedString *self, NSRange range)
 
 static BOOL _rangeCheckIndex(__NSCFAttributedString *self, NSUInteger index)
 {
-    // The attribute lookup of the underlying CFAttributedString crashes for an index equal to the length, which
-    // macOS rejects as well (black-box observation on macOS 26.7.3 and 10.14.4: NSRangeException).
-    if (index >= [self length])
+    if (index > [self length])
     {
-        [NSException raise:NSRangeException format:@"index (%lu) beyond NSAttributedString bounds (%lu)", (unsigned long)index, (unsigned long)[self length]];
+        [NSException raise:NSRangeException format:@"index (%d) beyond NSAttributedString bounds (%d)", index, [self length]];
         return NO;
     }
     return YES;
@@ -112,12 +108,6 @@ static BOOL _rangeCheckIndex(__NSCFAttributedString *self, NSUInteger index)
 
 - (Class)classForCoder
 {
-    // Mutable strings archive as NSMutableAttributedString so that they
-    // decode as mutable.
-    if (_CFAttributedStringIsMutable((CFAttributedStringRef)self))
-    {
-        return [objc_getClass("NSMutableAttributedString") self];
-    }
     return [objc_getClass("NSAttributedString") self];
 }
 

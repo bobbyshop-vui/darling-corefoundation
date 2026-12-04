@@ -231,8 +231,7 @@ CF_PRIVATE
 
 - (void)replaceObjectsInRange:(NSRange)range withObjects:(const id *)objects count:(NSUInteger)count
 {
-    NSUInteger arrayCount = [self count];
-    if (range.location > arrayCount || range.length > arrayCount - range.location)
+    if (NSMaxRange(range) > [self count])
     {
         [NSException raise:NSRangeException format:@"Range out of bounds of array"];
         return;
@@ -465,7 +464,10 @@ CF_PRIVATE
 
 - (void)removeObjectsInRange:(NSRange)range
 {
-    [self replaceObjectsInRange:range withObjects:NULL count:0];
+    for (NSUInteger count = range.length; count > 0; count--)
+    {
+        [self removeObjectAtIndex:range.location + count - 1];
+    }
 }
 
 - (void)replaceObjectsInRange:(NSRange)range withObjectsFromArray:(NSArray *)other range:(NSRange)otherRange
@@ -868,11 +870,10 @@ SINGLETON_RR()
     CFMutableStringRef str = CFStringCreateMutable(kCFAllocatorDefault, 0);
     if ([sep isKindOfClass:objc_lookUpClass("NSString")])
     {
-        // A separator goes between every pair of adjacent elements, also when an element is
-        // the same object as the last one (a repeated string literal, for example).
         BOOL first = YES;
         for (id obj in self)
         {
+            // (the same object can be in the array more than once)
             if (!first)
             {
                 CFStringAppend(str, (CFStringRef)sep);
@@ -1101,8 +1102,8 @@ SINGLETON_RR()
         {
             return nil;
         }
-        NSFastEnumerationState state;
-        found = [self countByEnumeratingWithState:&state objects:objects count:count];
+        [self getObjects:objects range:NSMakeRange(0, count)];
+        found = count;
     }
     return [NSData dataWithBytesNoCopy:objects length:found * sizeof(id) freeWhenDone:YES];
 }
@@ -1233,22 +1234,6 @@ SINGLETON_RR()
     return success;
 }
 
-- (BOOL)writeToURL:(NSURL *)url error:(NSError **)error
-{
-    // autoreleased: writeToURL:options:error: raises for a nil URL, which would skip a manual release
-    NSData *data = [(NSData *)_CFPropertyListCreateXMLData(kCFAllocatorDefault, (CFPropertyListRef)self, true) autorelease];
-    if (data == nil) {
-        // 3852 is NSPropertyListWriteInvalidError, which FoundationErrors.h does not declare yet
-        if (error != NULL) {
-            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3852 userInfo:nil];
-        }
-        return NO;
-    }
-    // the data writer reports the real cause (permission, missing directory, ...)
-    BOOL success = [data writeToURL:url options:NSDataWritingAtomic error:error];
-    return success;
-}
-
 - (void)makeObjectsPerformSelector:(SEL)sel
 {
     [self makeObjectsPerformSelector:sel withObject:nil];
@@ -1274,32 +1259,23 @@ SINGLETON_RR()
 {
     NSUInteger count = [indices count];
     id *objects = NULL;
-    NSUInteger idx = 0;
     if (count > 0)
     {
-        objects = calloc(count, sizeof(id));
+        objects = malloc(sizeof(id) * count);
         if (UNLIKELY(objects == NULL))
         {
             return nil;
         }
         NSUInteger currentIndex = [indices firstIndex];
-        NSUInteger totalCount = [self count];
+        NSUInteger idx = 0;
         while (currentIndex != NSNotFound && idx < count) // idx check only here for buffer overrun prevention
         {
-            if (currentIndex >= totalCount)
-            {
-                free(objects);
-                [NSException raise:NSRangeException
-                            format:@"-[%@ objectsAtIndexes:]: index %lu beyond bounds [0..%lu]",
-                                   [self class], (unsigned long)currentIndex,
-                                   (unsigned long)(totalCount ? totalCount - 1 : 0)];
-            }
             objects[idx] = [self objectAtIndex:currentIndex];
             currentIndex = [indices indexGreaterThanIndex:currentIndex];
             idx++;
         }
     }
-    NSArray *array = [[NSArray alloc] initWithObjects:objects count:idx];
+    NSArray *array = [[NSArray alloc] initWithObjects:objects count:count];
     if (objects != NULL)
     {
         free(objects);
@@ -1578,100 +1554,57 @@ SINGLETON_RR()
     return (NSIndexSet *)[indices autorelease];
 }
 
-- (NSUInteger)indexOfObject:(id)obj inSortedRange:(NSRange)r options:(NSBinarySearchingOptions)opts usingComparator:(NSComparator)comparator
+// Also used by NSOrderedSet.
+NSUInteger _NSBinarySearch(id collection, id obj, NSRange r, NSBinarySearchingOptions opts, NSComparator comparator)
 {
-    NSUInteger count = [self count];
+    NSUInteger count = [collection count];
     if (NSMaxRange(r) > count)
     {
-        CFStringRef reason = CFStringCreateWithFormat(kCFAllocatorDefault, NULL, CFSTR("range {%d, %d} beyond array bounds (%d)"), r.location, r.length, count);
-        @throw [NSException exceptionWithName:NSRangeException reason:(NSString *)reason userInfo:nil];
-        CFRelease(reason);
+        [NSException raise:NSRangeException format:@"range {%lu, %lu} beyond array bounds (%lu)", (unsigned long)r.location, (unsigned long)r.length, (unsigned long)count];
         return 0;
     }
-    if (count == 0) {
-        if (opts & NSBinarySearchingInsertionIndex) {
-            return 0;
-        } else {
-            return NSNotFound;
+
+    // Find where the objects begin that don't come before obj, or for
+    // NSBinarySearchingLastEqual, those that come after it.
+    BOOL last = (opts & NSBinarySearchingLastEqual) != 0;
+    NSUInteger low = r.location;
+    NSUInteger high = NSMaxRange(r);
+    while (low < high)
+    {
+        NSUInteger mid = low + (high - low) / 2;
+        NSComparisonResult result = comparator([collection objectAtIndex:mid], obj);
+        if (result == NSOrderedAscending || (last && result == NSOrderedSame))
+        {
+            low = mid + 1;
+        }
+        else
+        {
+            high = mid;
         }
     }
-    return [self _indexOfObject:obj inSortedRange:r options:opts usingComparator:comparator];
 
+    if (opts & NSBinarySearchingInsertionIndex)
+    {
+        return low;
+    }
+    if (last)
+    {
+        if (low == r.location)
+        {
+            return NSNotFound;
+        }
+        low--;
+    }
+    if (low == NSMaxRange(r) || comparator([collection objectAtIndex:low], obj) != NSOrderedSame)
+    {
+        return NSNotFound;
+    }
+    return low;
 }
 
-- (NSUInteger)_indexOfObject:(id)obj inSortedRange:(NSRange)r options:(NSBinarySearchingOptions)opts usingComparator:(NSComparator)comparator {
-    NSUInteger minIndex = r.location;
-    NSUInteger midIndex = (r.length / 2) + r.location;
-    NSUInteger maxIndex = NSMaxRange(r) - 1;
-    id mid = [self objectAtIndex:midIndex];
-    NSComparisonResult result = comparator(mid, obj);
-    switch (result)
-    {
-        case NSOrderedAscending:
-            if ((opts & NSBinarySearchingInsertionIndex) && midIndex == maxIndex)
-            {
-                return maxIndex + 1;
-            }
-            else if (midIndex == maxIndex)
-            {
-                return NSNotFound;
-            }
-            else
-            {
-                return [self _indexOfObject:obj inSortedRange:NSMakeRange(midIndex + 1, maxIndex - midIndex) options:opts usingComparator:comparator];
-            }
-            break;
-        case NSOrderedDescending:
-            if ((opts & NSBinarySearchingInsertionIndex) && (midIndex == minIndex))
-            {
-                return minIndex;
-            }
-            else if (midIndex == minIndex)
-            {
-                return NSNotFound;
-            }
-            else
-            {
-                return [self _indexOfObject:obj inSortedRange:NSMakeRange(minIndex, midIndex - minIndex) options:opts usingComparator:comparator];
-            }
-        case NSOrderedSame:
-            if (opts & NSBinarySearchingFirstEqual)
-            {
-                for (NSUInteger idx = midIndex; ; idx--)
-                {
-                    mid = [self objectAtIndex:idx];
-                    result = comparator(mid, obj);
-                    if (result != NSOrderedSame)
-                    {
-                        return idx + 1;
-                    }
-                    if (idx == 0)
-                    {
-                        break;
-                    }
-                }
-                return 0; //At this point is safe to assume that all the objects compared as equal in the range [0,midIndex]
-            }
-            else if (opts & NSBinarySearchingLastEqual)
-            {
-                for (NSUInteger idx = midIndex + 1; idx < [self count]; idx++)
-                {
-                    mid = [self objectAtIndex:idx];
-                    result = comparator(mid, obj);
-                    if (result != NSOrderedSame)
-                    {
-                        return idx;
-                    }
-                }
-                return [self count]; //At this point is safe to assume that all the objects compared as equal in the range [midIndex, count)
-            }
-            else
-            {
-                return midIndex;
-            }
-            break;
-    }
-    return NSNotFound;
+- (NSUInteger)indexOfObject:(id)obj inSortedRange:(NSRange)r options:(NSBinarySearchingOptions)opts usingComparator:(NSComparator)comparator
+{
+    return _NSBinarySearch(self, obj, r, opts, comparator);
 }
 
 @end
@@ -1756,7 +1689,7 @@ SINGLETON_RR()
 + (instancetype)arrayWithContentsOfURL:(NSURL *)url error:(NSError**)error
 {
     NSArray* tmp = [self arrayWithContentsOfURL:url];
-    if (tmp == nil && error != NULL) {
+    if (tmp == nil) {
         *error = [NSError errorWithDomain:@"NSArrayErrorDomain" code:-1 userInfo:nil];
     }
     return tmp;
@@ -1907,7 +1840,7 @@ SINGLETON_RR()
 {
     if (_CFArrayIsMutable((CFArrayRef)self))
     {
-        if (index >= CFArrayGetCount((CFArrayRef)self))
+        if (index > CFArrayGetCount((CFArrayRef)self))
         {
             [NSException raise:NSRangeException format:@"%d is out of bounds of array", index];
         }
@@ -2218,6 +2151,76 @@ SINGLETON_RR()
 - (NSUInteger)count
 {
     return _used;
+}
+
+@end
+
+
+// The one empty array (__NSArray0__). Compilers use it for @[] and never
+// retain it, so it has to live forever.
+@interface __NSArray0 : NSArray
+@end
+
+@implementation __NSArray0
+
+- (id)retain
+{
+    return self;
+}
+
+- (oneway void)release
+{
+}
+
+- (id)autorelease
+{
+    return self;
+}
+
+- (NSUInteger)retainCount
+{
+    return NSUIntegerMax;
+}
+
+- (BOOL)_tryRetain
+{
+    return YES;
+}
+
+- (BOOL)_isDeallocating
+{
+    return NO;
+}
+
+- (BOOL)allowsWeakReference
+{
+    return YES;
+}
+
+- (BOOL)retainWeakReference
+{
+    return YES;
+}
+
+- (id)copyWithZone:(NSZone *)zone
+{
+    return self;
+}
+
+- (NSUInteger)count
+{
+    return 0;
+}
+
+- (id)objectAtIndex:(NSUInteger)idx
+{
+    [NSException raise:NSRangeException format:@"*** -[__NSArray0 objectAtIndex:]: index %lu beyond bounds for empty NSArray", (unsigned long)idx];
+    return nil;
+}
+
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state objects:(id __unsafe_unretained [])buffer count:(NSUInteger)len
+{
+    return 0;
 }
 
 @end

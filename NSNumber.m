@@ -24,34 +24,6 @@ CF_PRIVATE
 @interface __NSCFBoolean : __NSCFType
 @end
 
-// Low 64 bits of a number stored with the 128-bit type (unsigned values above INT64_MAX are kept
-// that way). CFNumberGetValue() with a 64-bit type clamps such values to INT64_MAX instead.
-static BOOL getSInt128Low64(CFNumberRef number, uint64_t *out)
-{
-    if (_CFNumberGetType2(number) != _kCFNumberSInt128Type)
-        return NO;
-    _CFSInt128Struct v;
-    CFNumberGetValue(number, (CFNumberType)_kCFNumberSInt128Type, &v);
-    *out = v.low;
-    return YES;
-}
-
-// CFNumberCompare() only accepts numbers; a boolean (NSNumber's @YES and @NO)
-// is compared as the number 1 or 0, so booleans and numbers order and compare
-// equal against each other.
-static CFComparisonResult __NSCFNumberCompareWithNumberOrBoolean(CFNumberRef number, CFTypeRef other)
-{
-    if (CFGetTypeID(other) == CFBooleanGetTypeID())
-    {
-        SInt8 value = CFBooleanGetValue((CFBooleanRef)other) ? 1 : 0;
-        CFNumberRef asNumber = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt8Type, &value);
-        CFComparisonResult result = CFNumberCompare(number, asNumber, NULL);
-        CFRelease(asNumber);
-        return result;
-    }
-    return CFNumberCompare(number, (CFNumberRef)other, NULL);
-}
-
 @implementation __NSCFNumber
 
 + (BOOL)automaticallyNotifiesObserversForKey:(NSString *)key
@@ -67,21 +39,20 @@ static CFComparisonResult __NSCFNumberCompareWithNumberOrBoolean(CFNumberRef num
         @throw [NSException exceptionWithName:NSInvalidArgumentException reason:@"nil argument" userInfo:nil];
         return NSOrderedSame;
     }
-    return (NSComparisonResult)__NSCFNumberCompareWithNumberOrBoolean((CFNumberRef)self, (CFTypeRef)other);
+    return (NSComparisonResult)CFNumberCompare((CFNumberRef)self, (CFNumberRef)other, NULL);
 }
 
 - (NSComparisonResult)_reverseCompare:(id)other
 {
-    CFComparisonResult result = __NSCFNumberCompareWithNumberOrBoolean((CFNumberRef)self, (CFTypeRef)other);
+    CFComparisonResult result = CFNumberCompare((CFNumberRef)self, (CFNumberRef)other, NULL);
     switch (result) {
         case kCFCompareLessThan:
             return NSOrderedDescending;
         case kCFCompareGreaterThan:
             return NSOrderedAscending;
         case kCFCompareEqualTo:
-            return NSOrderedSame;
+            return NSOrderedDescending;
     }
-    return NSOrderedSame;
 }
 
 - (Boolean)_getValue:(void *)value forType:(CFNumberType)type
@@ -189,9 +160,6 @@ static CFComparisonResult __NSCFNumberCompareWithNumberOrBoolean(CFNumberRef num
 
 - (unsigned long long)unsignedLongLongValue
 {
-    uint64_t low;
-    if (getSInt128Low64((CFNumberRef)self, &low))
-        return low;
     return GET_VALUE(unsigned long long, kCFNumberLongLongType);
 }
 
@@ -202,9 +170,6 @@ static CFComparisonResult __NSCFNumberCompareWithNumberOrBoolean(CFNumberRef num
 
 - (unsigned long)unsignedLongValue
 {
-    uint64_t low;
-    if (getSInt128Low64((CFNumberRef)self, &low))
-        return (unsigned long)low;
     return GET_VALUE(unsigned long, kCFNumberLongType);
 }
 
@@ -238,7 +203,7 @@ static CFComparisonResult __NSCFNumberCompareWithNumberOrBoolean(CFNumberRef num
     return GET_VALUE(unsigned char, kCFNumberCharType);
 }
 
-- (char)charValue
+- (BOOL)charValue
 {
     return GET_VALUE(unsigned char, kCFNumberCharType);
 }
@@ -280,8 +245,6 @@ static CFComparisonResult __NSCFNumberCompareWithNumberOrBoolean(CFNumberRef num
             return @encode(NSInteger);
         case kCFNumberCGFloatType:
             return @encode(float); // really is @encode(CGFloat)
-        case _kCFNumberSInt128Type:
-            return @encode(unsigned long long);
         default:
             return "";
     }
@@ -290,13 +253,6 @@ static CFComparisonResult __NSCFNumberCompareWithNumberOrBoolean(CFNumberRef num
 - (void)getValue:(void *)buffer
 {
     CFNumberType t = _CFNumberGetType2((CFNumberRef)self);
-    // objCType reports the 128-bit type as "Q", so callers pass an 8-byte buffer.
-    uint64_t low;
-    if (getSInt128Low64((CFNumberRef)self, &low))
-    {
-        memcpy(buffer, &low, sizeof(low));
-        return;
-    }
     CFNumberGetValue((CFNumberRef)self, t, buffer);
 }
 
@@ -434,17 +390,17 @@ static CFComparisonResult __NSCFNumberCompareWithNumberOrBoolean(CFNumberRef num
     }
     else
     {
-        // CFNumberCompare() does not accept a boolean, so use compare:.
-        switch ([self compare:other]) {
-            case NSOrderedAscending:
+        CFComparisonResult result = CFNumberCompare((CFNumberRef)self, (CFNumberRef)other, NULL);
+
+        switch (result) {
+            case kCFCompareLessThan:
                 return NSOrderedDescending;
-            case NSOrderedDescending:
+            case kCFCompareGreaterThan:
                 return NSOrderedAscending;
-            case NSOrderedSame:
+            case kCFCompareEqualTo:
                 return NSOrderedSame;
         }
     }
-    return NSOrderedSame;
 }
 
 - (BOOL)_getValue:(void *)val forType:(CFNumberType)type
@@ -571,9 +527,6 @@ SINGLETON_RR()
 
 - (unsigned long long)unsignedLongLongValue
 {
-    uint64_t low;
-    if (getSInt128Low64((CFNumberRef)self, &low))
-        return low;
     return (CFBooleanRef)self == kCFBooleanTrue;
 }
 
@@ -617,7 +570,7 @@ SINGLETON_RR()
     return (CFBooleanRef)self == kCFBooleanTrue;
 }
 
-- (char)charValue
+- (BOOL)charValue
 {
     return (CFBooleanRef)self == kCFBooleanTrue;
 }

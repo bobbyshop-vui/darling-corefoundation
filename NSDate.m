@@ -8,8 +8,6 @@
 
 #import <Foundation/NSDate.h>
 #import "NSObjectInternal.h"
-
-NSString *const NSSystemClockDidChangeNotification = @"NSSystemClockDidChangeNotification";
 #import "ForFoundationOnly.h"
 #import <sys/time.h>
 
@@ -54,10 +52,9 @@ CF_PRIVATE
     return CFDateGetTypeID();
 }
 
-/* Its coding is a single double (NS.time), as Apple's. */
 + (BOOL)supportsSecureCoding
 {
-    return YES;
+    return NO;
 }
 
 - (id)copyWithZone:(NSZone *)zone
@@ -269,7 +266,7 @@ CF_PRIVATE
     return [[[self alloc] initWithTimeIntervalSinceReferenceDate:[date timeIntervalSinceReferenceDate] + ti] autorelease];
 }
 
-+ (NSDate *)distantFuture
++ (id)distantFuture
 {
     static NSDate *distantFuture = nil;
     static dispatch_once_t onceToken;
@@ -280,7 +277,7 @@ CF_PRIVATE
     return distantFuture;
 }
 
-+ (NSDate *)distantPast
++ (id)distantPast
 {
     static NSDate *distantPast = nil;
     static dispatch_once_t onceToken;

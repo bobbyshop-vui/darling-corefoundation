@@ -203,15 +203,6 @@ static CFDictionaryValueCallBacks sNSCFDictionaryValueCallBacks = {
     &_NSCFEqual
 };
 
-static id sNSDictionaryCopyKey(id key, SEL entryPoint)
-{
-    if (![key respondsToSelector:@selector(copyWithZone:)])
-    {
-        [NSException raise:NSInvalidArgumentException format:@"-[NSDictionary %s]: key of class %s does not conform to NSCopying", sel_getName(entryPoint), class_getName([key class])];
-    }
-    return [key copy];
-}
-
 static __NSPlaceholderDictionary *mutablePlaceholder = nil;
 static __NSPlaceholderDictionary *immutablePlaceholder = nil;
 
@@ -346,53 +337,29 @@ SINGLETON_RR()
         }
     }
 
-    id *copies = cnt ? malloc(sizeof(id) * cnt) : NULL;
-    if (cnt != 0 && copies == NULL)
-    {
-        [self release];
-        [NSException raise:NSMallocException format:@"Unable to allocate %lu keys for dictionary", (unsigned long)cnt];
-        return nil;
-    }
-    NSUInteger copied = 0;
-    @try
-    {
-        for (; copied < cnt; copied++)
-        {
-            copies[copied] = sNSDictionaryCopyKey(keys[copied], _cmd);
-        }
-    }
-    @catch (id e)
-    {
-        while (copied > 0)
-        {
-            [copies[--copied] release];
-        }
-        free(copies);
-        [self release];
-        @throw;
-    }
-
-    CFDictionaryRef dict;
     if (self == mutablePlaceholder)
     {
-        CFMutableDictionaryRef mdict = CFDictionaryCreateMutable(kCFAllocatorDefault, cnt, &sNSCFDictionaryKeyCallBacks, &sNSCFDictionaryValueCallBacks);
+        CFMutableDictionaryRef dict = CFDictionaryCreateMutable(kCFAllocatorDefault, cnt, &sNSCFDictionaryKeyCallBacks, &sNSCFDictionaryValueCallBacks);
         for (NSUInteger idx = 0; idx < cnt; idx++)
         {
-            CFDictionarySetValue(mdict, copies[idx], objects[idx]);
+            if ([(NSObject *)keys[idx] respondsToSelector:@selector(copyWithZone:)])
+            {
+                CFDictionarySetValue(dict, keys[idx], objects[idx]);
+            }
+            else
+            {
+                CFRelease(dict);
+                dict = NULL;
+                @throw [NSException exceptionWithName:NSInvalidArgumentException reason:@"" userInfo:@{}];
+            }
         }
-        dict = mdict;
+
+        return (id)dict;
     }
     else
     {
-        dict = CFDictionaryCreate(kCFAllocatorDefault, (const void **)copies, (const void **)objects, cnt, &sNSCFDictionaryKeyCallBacks, &sNSCFDictionaryValueCallBacks);
+        return (id)CFDictionaryCreate(kCFAllocatorDefault, (const void **)keys, (const void **)objects, cnt, &sNSCFDictionaryKeyCallBacks, &sNSCFDictionaryValueCallBacks);
     }
-
-    while (copied > 0)
-    {
-        [copies[--copied] release];
-    }
-    free(copies);
-    return (id)dict;
 }
 
 @end
@@ -542,7 +509,7 @@ SINGLETON_RR()
     // TODO: we should actually pass along any error we get to the user so they have more info
     // this is just a quick and dirty implementation
     NSDictionary* tmp = [self dictionaryWithContentsOfURL:url];
-    if (tmp == nil && error != NULL) {
+    if (tmp == nil) {
         *error = [NSError errorWithDomain:@"NSDictionaryErrorDomain" code:-1 userInfo:nil];
     }
     return tmp;
@@ -678,34 +645,19 @@ SINGLETON_RR()
 
     [otherDictionary getObjects:objects andKeys:keys];
 
-    BOOL *copied = count > 0 ? calloc(count, sizeof(BOOL)) : NULL;
-    if (count > 0 && UNLIKELY(copied == NULL))
-    {
-        free(objects);
-        free(keys);
-        [self release];
-        return NULL;
-    }
-
     for (int i = 0 ; i < count; i++)
     {
-        // -initWithObjects:forKeys:count: retains each value, so a value is not retained here; a copy is
-        // released after the dictionary has retained it.
         if (flag && [objects[i] respondsToSelector:@selector(copyWithZone:)])
         {
             objects[i] = [objects[i] copy];
-            copied[i] = YES;
+        }
+        else
+        {
+            objects[i] = [objects[i] retain];
         }
     }
 
     id dict = [self initWithObjects:objects forKeys:keys count:count];
-
-    for (int i = 0 ; i < count; i++)
-    {
-        if (copied[i])
-            [objects[i] release];
-    }
-    free(copied);
 
     if (objects != NULL)
     {
@@ -780,7 +732,7 @@ SINGLETON_RR()
 - (id)initWithContentsOfURL:(NSURL *)url error:(NSError **)error
 {
     NSDictionary* tmp = [self initWithContentsOfURL:url];
-    if (tmp == nil && error != NULL) {
+    if (tmp == nil) {
         *error = [NSError errorWithDomain:@"NSDictionaryErrorDomain" code:-1 userInfo:nil];
     }
     return tmp;
@@ -1034,22 +986,6 @@ static NSString *_getDescription(id obj, id locale, int level)
     return success;
 }
 
-- (BOOL)writeToURL:(NSURL *)url error:(NSError **)error
-{
-    // autoreleased: writeToURL:options:error: raises for a nil URL, which would skip a manual release
-    NSData *data = [(NSData *)_CFPropertyListCreateXMLData(kCFAllocatorDefault, (CFPropertyListRef)self, true) autorelease];
-    if (data == nil) {
-        // 3852 is NSPropertyListWriteInvalidError, which FoundationErrors.h does not declare yet
-        if (error != NULL) {
-            *error = [NSError errorWithDomain:NSCocoaErrorDomain code:3852 userInfo:nil];
-        }
-        return NO;
-    }
-    // the data writer reports the real cause (permission, missing directory, ...)
-    BOOL success = [data writeToURL:url options:NSDataWritingAtomic error:error];
-    return success;
-}
-
 - (NSArray *)keysSortedByValueUsingSelector:(SEL)comparator
 {
     return [[self allKeys] sortedArrayUsingComparator:^NSComparisonResult(id obj1, id obj2) {
@@ -1264,9 +1200,13 @@ static NSString *_getDescription(id obj, id locale, int level)
 - (void)setObject:(id)obj forKeyedSubscript:(id <NSCopying>)key
 {
     if (obj == nil)
+    {
         [self removeObjectForKey:key];
+    }
     else
+    {
         [self setObject:obj forKey:key];
+    }
 }
 
 @end
@@ -1324,17 +1264,9 @@ static NSString *_getDescription(id obj, id locale, int level)
             return;
         }
 
-        id keyCopy = sNSDictionaryCopyKey(key, _cmd);
-        @try
-        {
-            [self willChangeValueForKey:key];
-            CFDictionarySetValue((CFMutableDictionaryRef)self, (const void *)keyCopy, (const void *)obj);
-            [self didChangeValueForKey:key];
-        }
-        @finally
-        {
-            [keyCopy release];
-        }
+        [self willChangeValueForKey:key];
+        CFDictionarySetValue((CFMutableDictionaryRef)self, (const void *)key, (const void *)obj);
+        [self didChangeValueForKey:key];
     }
     else
     {
@@ -1591,6 +1523,82 @@ static NSString *_getDescription(id obj, id locale, int level)
 - (NSUInteger)count
 {
     return _used;
+}
+
+@end
+
+
+extern id __NSArray0__;
+
+// The one empty dictionary (__NSDictionary0__). Compilers use it for @{} and
+// never retain it, so it has to live forever.
+@interface __NSDictionary0 : NSDictionary
+@end
+
+@implementation __NSDictionary0
+
+- (id)retain
+{
+    return self;
+}
+
+- (oneway void)release
+{
+}
+
+- (id)autorelease
+{
+    return self;
+}
+
+- (NSUInteger)retainCount
+{
+    return NSUIntegerMax;
+}
+
+- (BOOL)_tryRetain
+{
+    return YES;
+}
+
+- (BOOL)_isDeallocating
+{
+    return NO;
+}
+
+- (BOOL)allowsWeakReference
+{
+    return YES;
+}
+
+- (BOOL)retainWeakReference
+{
+    return YES;
+}
+
+- (id)copyWithZone:(NSZone *)zone
+{
+    return self;
+}
+
+- (NSUInteger)count
+{
+    return 0;
+}
+
+- (id)objectForKey:(id)key
+{
+    return nil;
+}
+
+- (NSEnumerator *)keyEnumerator
+{
+    return [__NSArray0__ objectEnumerator];
+}
+
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state objects:(id __unsafe_unretained [])buffer count:(NSUInteger)len
+{
+    return 0;
 }
 
 @end

@@ -206,9 +206,6 @@ CFStringRef CFBundleCopyLocalizationForLocalizationInfo(SInt32 languageCode, SIn
 // Get a localized string for a specific localization (including processing as strings dict file). This skips the usual cache for localized strings.
 CF_EXPORT CFStringRef CFBundleCopyLocalizedStringForLocalization(CFBundleRef bundle, CFStringRef key, CFStringRef value, CFStringRef tableName, CFStringRef localizationName) CF_AVAILABLE(10_10, 8_0);
 
-// The strings table of one localization (NULL: the bundle's language search list), read from <tableName>.loctable or <tableName>.strings; a NULL or empty table name means Localizable. Never returns NULL: a missing table is an empty dictionary.
-CF_EXPORT CFDictionaryRef CFBundleCopyLocalizedStringTableForLocalization(CFBundleRef bundle, CFStringRef tableName, CFStringRef localizationName);
-
 CF_EXPORT
 void _CFBundleSetDefaultLocalization(CFStringRef localizationName);
 
@@ -261,9 +258,6 @@ CFURLRef _CFBundleCopyFrameworkURLForExecutablePath(CFStringRef executablePath);
 #include <xpc/xpc.h>
 CF_EXPORT
 void _CFBundleSetupXPCBootstrap(xpc_object_t bootstrap) CF_AVAILABLE(10_10, 8_0);
-
-CF_EXPORT
-void _CFBundleSetupXPCBootstrapWithLanguages(xpc_object_t bootstrap, CFArrayRef appleLanguages) API_AVAILABLE(macos(10.16), ios(14.0), watchos(7.0), tvos(14.0));
 #endif
 
 /* Functions deprecated as SPI */

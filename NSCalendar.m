@@ -5,39 +5,32 @@
 //  Copyright (c) 2014 Apportable. All rights reserved.
 //
 
-#import <objc/runtime.h>
 #import <Foundation/NSTimeZone.h>
 #import <Foundation/NSLocale.h>
-#import <Foundation/NSCoder.h>
-#import <Foundation/NSException.h>
-#import <Foundation/NSString.h>
 #import "NSCalendarInternal.h"
 #import "NSObjectInternal.h"
-
-NSString *const NSCalendarDayChangedNotification = @"NSCalendarDayChangedNotification";
 
 extern void CFCalendarSetGregorianStartDate(CFCalendarRef calendar, CFDateRef date);
 extern CFDateRef CFCalendarCopyGregorianStartDate(CFCalendarRef calendar);
 extern Boolean _CFCalendarDecomposeAbsoluteTimeV(CFCalendarRef calendar, CFAbsoluteTime at, const char *componentDesc, int **componentVector, int count);
 extern Boolean _CFCalendarGetComponentDifferenceV(CFCalendarRef calendar, CFAbsoluteTime startingAT, CFAbsoluteTime resultAT, CFOptionFlags options, const char *componentDesc, int **vector, int count);
 
-// Values equal the toll-free kCFCalendarIdentifier* strings that CFCalendarCreateWithIdentifier accepts.
-const NSCalendarIdentifier NSCalendarIdentifierGregorian = @"gregorian";
-const NSCalendarIdentifier NSCalendarIdentifierISO8601 = @"iso8601";
-const NSCalendarIdentifier NSCalendarIdentifierBuddhist = @"buddhist";
-const NSCalendarIdentifier NSCalendarIdentifierChinese = @"chinese";
-const NSCalendarIdentifier NSCalendarIdentifierCoptic = @"coptic";
-const NSCalendarIdentifier NSCalendarIdentifierEthiopicAmeteAlem = @"ethiopic-amete-alem";
-const NSCalendarIdentifier NSCalendarIdentifierEthiopicAmeteMihret = @"ethiopic";
-const NSCalendarIdentifier NSCalendarIdentifierHebrew = @"hebrew";
-const NSCalendarIdentifier NSCalendarIdentifierIndian = @"indian";
-const NSCalendarIdentifier NSCalendarIdentifierIslamic = @"islamic";
-const NSCalendarIdentifier NSCalendarIdentifierIslamicCivil = @"islamic-civil";
-const NSCalendarIdentifier NSCalendarIdentifierIslamicTabular = @"islamic-tbla";
-const NSCalendarIdentifier NSCalendarIdentifierIslamicUmmAlQura = @"islamic-umalqura";
-const NSCalendarIdentifier NSCalendarIdentifierJapanese = @"japanese";
-const NSCalendarIdentifier NSCalendarIdentifierPersian = @"persian";
-const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina = @"roc";
+const NSCalendarIdentifier NSCalendarIdentifierGregorian = @"NSCalendarIdentifierGregorian";
+const NSCalendarIdentifier NSCalendarIdentifierISO8601 = @"NSCalendarIdentifierISO8601";
+const NSCalendarIdentifier NSCalendarIdentifierBuddhist = @"NSCalendarIdentifierBuddhist";
+const NSCalendarIdentifier NSCalendarIdentifierChinese = @"NSCalendarIdentifierChinese";
+const NSCalendarIdentifier NSCalendarIdentifierCoptic = @"NSCalendarIdentifierCoptic";
+const NSCalendarIdentifier NSCalendarIdentifierEthiopicAmeteAlem = @"NSCalendarIdentifierEthiopicAmeteAlem";
+const NSCalendarIdentifier NSCalendarIdentifierEthiopicAmeteMihret = @"NSCalendarIdentifierEthiopicAmeteMihret";
+const NSCalendarIdentifier NSCalendarIdentifierHebrew = @"NSCalendarIdentifierHebrew";
+const NSCalendarIdentifier NSCalendarIdentifierIndian = @"NSCalendarIdentifierIndian";
+const NSCalendarIdentifier NSCalendarIdentifierIslamic = @"NSCalendarIdentifierIslamic";
+const NSCalendarIdentifier NSCalendarIdentifierIslamicCivil = @"NSCalendarIdentifierIslamicCivil";
+const NSCalendarIdentifier NSCalendarIdentifierIslamicTabular = @"NSCalendarIdentifierIslamicTabular";
+const NSCalendarIdentifier NSCalendarIdentifierIslamicUmmAlQura = @"NSCalendarIdentifierIslamicUmmAlQura";
+const NSCalendarIdentifier NSCalendarIdentifierJapanese = @"NSCalendarIdentifierJapanese";
+const NSCalendarIdentifier NSCalendarIdentifierPersian = @"NSCalendarIdentifierPersian";
+const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina = @"NSCalendarIdentifierRepublicOfChina";
 
 
 @implementation NSCalendar
@@ -57,11 +50,6 @@ const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina = @"roc";
     {
         return [super allocWithZone:zone];
     }
-}
-
-+ (BOOL)supportsSecureCoding
-{
-    return YES;
 }
 
 + (id)currentCalendar
@@ -90,13 +78,6 @@ const NSCalendarIdentifier NSCalendarIdentifierRepublicOfChina = @"roc";
     return NO;
 }
 
-// Restated because this class has its own -initWithCoder:; a secure unarchiver refuses a
-// class whose decoding initializer comes from below its +supportsSecureCoding.
-+ (BOOL)supportsSecureCoding
-{
-    return YES;
-}
-
 #define MAX_COMPS 17
 
 static int makeCFCalendarComponentVector(NSDateComponents *comps, int *componentVector, char *format)
@@ -116,67 +97,67 @@ static int makeCFCalendarComponentVector(NSDateComponents *comps, int *component
     NSInteger weekdayOrdinal = [comps weekdayOrdinal];
 
     int count = 0;
-    if (era != NSDateComponentUndefined)
+    if (era != INT_MAX)
     {
         componentVector[count] = era;
         format[count++] = 'G';
     }
-    if (year != NSDateComponentUndefined)
+    if (year != INT_MAX)
     {
         componentVector[count] = year;
         format[count++] = 'y';
     }
-    if (month != NSDateComponentUndefined)
+    if (month != INT_MAX)
     {
         componentVector[count] = month;
         format[count++] = 'M';
     }
-    if (day != NSDateComponentUndefined)
+    if (day != INT_MAX)
     {
         componentVector[count] = day;
         format[count++] = 'd';
     }
-    if (hour != NSDateComponentUndefined)
+    if (hour != INT_MAX)
     {
         componentVector[count] = hour;
         format[count++] = 'H';
     }
-    if (minute != NSDateComponentUndefined)
+    if (minute != INT_MAX)
     {
         componentVector[count] = minute;
         format[count++] = 'm';
     }
-    if (second != NSDateComponentUndefined)
+    if (second != INT_MAX)
     {
         componentVector[count] = second;
         format[count++] = 's';
     }
-    if (nanosecond != NSDateComponentUndefined)
+    if (nanosecond != INT_MAX)
     {
         componentVector[count] = nanosecond / NSEC_PER_MSEC;
         format[count++] = 'S';
     }
-    if (weekOfYear != NSDateComponentUndefined)
+    if (weekOfYear != INT_MAX)
     {
         componentVector[count] = weekOfYear;
         format[count++] = 'w';
     }
-    if (weekOfMonth != NSDateComponentUndefined)
+    if (weekOfMonth != INT_MAX)
     {
         componentVector[count] = weekOfMonth;
         format[count++] = 'W';
     }
-    if (yearForWeekOfYear != NSDateComponentUndefined)
+    if (yearForWeekOfYear != INT_MAX)
     {
         componentVector[count] = yearForWeekOfYear;
         format[count++] = 'Y';
     }
-    if (weekday != NSDateComponentUndefined)
+    if (weekday != INT_MAX)
     {
         componentVector[count] = weekday;
         format[count++] = 'E';
     }
-    if (weekdayOrdinal != NSDateComponentUndefined)
+    if (weekdayOrdinal != INT_MAX)
     {
         componentVector[count] = weekdayOrdinal;
         format[count++] = 'F';
@@ -227,20 +208,6 @@ static int makeCFCalendarComponentsVector(NSUInteger unitFlags, int *componentVe
     {
         format[count++] = 'M';
     }
-    // Differences are taken in format order, so week units must precede
-    // day or the day count absorbs them. Keep in sync with componentsFromVector.
-    if ((unitFlags & NSCalendarUnitYearForWeekOfYear) != 0)
-    {
-        format[count++] = 'Y';
-    }
-    if ((unitFlags & NSCalendarUnitWeekOfYear) != 0)
-    {
-        format[count++] = 'w';
-    }
-    if ((unitFlags & NSCalendarUnitWeekOfMonth) != 0)
-    {
-        format[count++] = 'W';
-    }
     if ((unitFlags & NSCalendarUnitDay) != 0)
     {
         format[count++] = 'd';
@@ -260,6 +227,18 @@ static int makeCFCalendarComponentsVector(NSUInteger unitFlags, int *componentVe
     if ((unitFlags & NSCalendarUnitNanosecond) != 0)
     {
         format[count++] = 'S';
+    }
+    if ((unitFlags & NSCalendarUnitWeekOfYear) != 0)
+    {
+        format[count++] = 'w';
+    }
+    if ((unitFlags & NSCalendarUnitWeekOfMonth) != 0)
+    {
+        format[count++] = 'W';
+    }
+    if ((unitFlags & NSCalendarUnitYearForWeekOfYear) != 0)
+    {
+        format[count++] = 'Y';
     }
     if ((unitFlags & NSCalendarUnitWeekday) != 0)
     {
@@ -301,18 +280,6 @@ static NSDateComponents *componentsFromVector(NSCalendar *self, NSUInteger unitF
         {
             [comps setMonth:month];
         }
-    }
-    if ((unitFlags & NSCalendarUnitYearForWeekOfYear) != 0)
-    {
-        [comps setYearForWeekOfYear:componentVector[count++]];
-    }
-    if ((unitFlags & NSCalendarUnitWeekOfYear) != 0)
-    {
-        [comps setWeekOfYear:componentVector[count++]];
-    }
-    if ((unitFlags & NSCalendarUnitWeekOfMonth) != 0)
-    {
-        [comps setWeekOfMonth:componentVector[count++]];
     }
     if ((unitFlags & NSCalendarUnitDay) != 0)
     {
@@ -383,6 +350,18 @@ US Locale Fiscal Quarters:
     if ((unitFlags & NSCalendarUnitNanosecond) != 0)
     {
         [comps setNanosecond:NSEC_PER_MSEC * componentVector[count++]];
+    }
+    if ((unitFlags & NSCalendarUnitWeekOfYear) != 0)
+    {
+        [comps setWeekOfYear:componentVector[count++]];
+    }
+    if ((unitFlags & NSCalendarUnitWeekOfMonth) != 0)
+    {
+        [comps setWeekOfMonth:componentVector[count++]];
+    }
+    if ((unitFlags & NSCalendarUnitYearForWeekOfYear) != 0)
+    {
+        [comps setYearForWeekOfYear:componentVector[count++]];
     }
     if ((unitFlags & NSCalendarUnitWeekday) != 0)
     {
@@ -546,7 +525,7 @@ US Locale Fiscal Quarters:
 
 - (void)setGregorianStartDate:(NSDate *)date
 {
-    CFCalendarSetGregorianStartDate((CFCalendarRef)self, (CFDateRef)date);
+    CFCalendarSetGregorianStartDate((CFCalendarRef)self, (CFDateRef)self);
 }
 
 - (void)setMinimumDaysInFirstWeek:(NSUInteger)mdw
@@ -599,79 +578,10 @@ US Locale Fiscal Quarters:
     return (NSString *)CFCalendarGetIdentifier((CFCalendarRef)self);
 }
 
-- (Class)classForCoder
-{
-    return [NSCalendar class];
-}
-
-- (void)encodeWithCoder:(NSCoder *)coder
-{
-    if (![coder allowsKeyedCoding])
-    {
-        [NSException raise:NSInvalidArgumentException format:@"NSCalendar requires a keyed coder"];
-        return;
-    }
-    [coder encodeObject:[self calendarIdentifier] forKey:@"NS.identifier"];
-    [coder encodeObject:[self locale] forKey:@"NS.locale"];
-    [coder encodeObject:[self timeZone] forKey:@"NS.timezone"];
-    [coder encodeInteger:(NSInteger)[self firstWeekday] forKey:@"NS.firstwkdy"];
-    [coder encodeInteger:(NSInteger)[self minimumDaysInFirstWeek] forKey:@"NS.mindays"];
-}
-
-// self is the shared placeholder from +allocWithZone:, which must not be released.
-- (id)initWithCoder:(NSCoder *)coder
-{
-    if (![coder allowsKeyedCoding])
-    {
-        [NSException raise:NSInvalidArgumentException format:@"NSCalendar requires a keyed coder"];
-        return nil;
-    }
-    NSString *identifier = [coder decodeObjectOfClass:objc_lookUpClass("NSString") forKey:@"NS.identifier"];
-    NSLocale *locale = [coder decodeObjectOfClass:[NSLocale class] forKey:@"NS.locale"];
-    NSTimeZone *timeZone = [coder decodeObjectOfClass:[NSTimeZone class] forKey:@"NS.timezone"];
-    if (identifier == nil)
-    {
-        return nil;
-    }
-    CFCalendarRef calendar = CFCalendarCreateWithIdentifier(kCFAllocatorDefault, (CFStringRef)identifier);
-    if (calendar == NULL)
-    {
-        return nil;
-    }
-    if (locale != nil)
-    {
-        CFCalendarSetLocale(calendar, (CFLocaleRef)locale);
-    }
-    if (timeZone != nil)
-    {
-        CFCalendarSetTimeZone(calendar, (CFTimeZoneRef)timeZone);
-    }
-    // After the locale and time zone: changing either rebuilds the ICU calendar, which resets these two.
-    if ([coder containsValueForKey:@"NS.firstwkdy"])
-    {
-        CFCalendarSetFirstWeekday(calendar, (CFIndex)[coder decodeIntegerForKey:@"NS.firstwkdy"]);
-    }
-    if ([coder containsValueForKey:@"NS.mindays"])
-    {
-        CFCalendarSetMinimumDaysInFirstWeek(calendar, (CFIndex)[coder decodeIntegerForKey:@"NS.mindays"]);
-    }
-    return (id)calendar;
-}
-
 - (id)copyWithZone:(NSZone *)zone
 {
-    CFCalendarRef original = (CFCalendarRef)self;
-    CFCalendarRef copy = CFCalendarCreateWithIdentifier(kCFAllocatorDefault, CFCalendarGetIdentifier(original));
-    CFLocaleRef locale = CFCalendarCopyLocale(original);
-    CFTimeZoneRef timeZone = CFCalendarCopyTimeZone(original);
-    CFCalendarSetLocale(copy, locale);
-    CFCalendarSetTimeZone(copy, timeZone);
-    CFRelease(locale);
-    CFRelease(timeZone);
-    // After the locale and time zone: changing either rebuilds the ICU calendar, which resets these two.
-    CFCalendarSetFirstWeekday(copy, CFCalendarGetFirstWeekday(original));
-    CFCalendarSetMinimumDaysInFirstWeek(copy, CFCalendarGetMinimumDaysInFirstWeek(original));
-    return (id)copy;
+    // this seems incomplete
+    return (id)CFCalendarCreateWithIdentifier(kCFAllocatorDefault, CFCalendarGetIdentifier((CFCalendarRef)self));
 }
 
 - (NSUInteger)retainCount

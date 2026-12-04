@@ -5,11 +5,10 @@
 ___invoke__:
 
 # void __invoke__(void (*msgSend)(...),
-#                 void *retdata, // i386: the result; x86_64: rax, rdx, xmm0 and xmm1 (8 bytes
-#                                //   each), or st(0) as a long double, see NSInvocationInternal.h
+#                 void *retdata,
 #                 marg_list args,
 #                 size_t frame_length,
-#                 char return_type)
+#                 const char *return_type)
 
 #ifdef __i386__
 
@@ -41,12 +40,16 @@ Lpush:
   mov 4+8(%ebp), %esi #$esi = retdata
 
   mov %eax, (%esi) # copy the result (probably) into *retdata
-  mov %edx, 4(%esi) # the upper half of a 64-bit integer or an 8-byte struct
   
   #next, check to see if we need to put something else (ie something from
-  #the x87 registers) into *retdata instead. 
+  #the x87 registers or a 64-bit value) into *retdata instead. 
 
-  mov 8+16(%ebp), %eax #the return type character (passed by value, not through a pointer)
+  mov 8+16(%ebp), %eax #$eax == return_type
+  mov (%eax), %al
+  cmpb $0x71, %al # if (returnType[0] == 'q') // int64_t
+  je Lsixtyfourret
+  cmpb $0x51, %al # if (returnType[0] == 'Q') // uint64_t
+  je Lsixtyfourret
   cmpb $0x44, %al # if (returnType[0] == 'D') // long double
   je Llongdoubleret
   cmpb $0x64, %al # if (returnType[0] == 'd') // double
@@ -58,6 +61,10 @@ Lpush:
   # s for float, l for double, t for long double - just go with it)
   # in the location given (in this case *$esi)
   jmp Ldone #then jump to to cleanup and return
+Lsixtyfourret:
+  # just store edx too
+  mov %edx, 4(%esi)
+  jmp Ldone
 Ldoubleret:
   fstpl (%esi)
   jmp Ldone
@@ -74,7 +81,7 @@ Ldone:
   pop %ebp
   ret
 
-#elif defined(__x86_64__) // Now the x86-64 version
+#else // Now the x86-64 version
 
   .cfi_startproc
   .cfi_personality 155, ___objc_personality_v0
@@ -103,8 +110,8 @@ Ldone:
   cld
   rep movsq
 
-  # Copy args into registers; %al bounds the number of vector registers a variadic callee saves
-  movl $8, %eax
+  # Copy args into registers
+  movq 0xb0(%rsp), %rax
   movapd 0xa0(%rsp), %xmm7
   movapd 0x90(%rsp), %xmm6
   movapd 0x80(%rsp), %xmm5
@@ -125,16 +132,16 @@ Ldone:
   movq -8(%rbp), %r10 # call objc_msgSend
   callq *%r10
 
-  movq -16(%rbp), %rsi # the 64-byte result register area
+  movq -16(%rbp), %rsi # return value
   movq -24(%rbp), %rcx
   cmpb $0x44, %cl # if (returnType[0] == 'D') // long double
   je Llongdoubleret
 
-  # the low halves of xmm0 and xmm1 (floats and doubles)
-  movq %xmm1, 24(%rsi)
-  movq %xmm0, 16(%rsi)
+  # double
+  movapd %xmm1, 32(%rsi)
+  movapd %xmm0, 16(%rsi)
 
-  # the integer result registers
+  # int128
   movq %rdx, 8(%rsi)
   movq %rax, (%rsi)
 
@@ -147,111 +154,6 @@ Ldone:
   // .cfi_def_cfa rsp, 8
   ret
   .cfi_endproc
-#elif defined(__arm64__) || defined(__aarch64__)
-
-// ARM64 __invoke__
-// x0 = msgSend function pointer
-// x1 = retdata pointer, also passed in x8 as the indirect result location
-// x2 = args (marg_list)
-// x3 = frame_length (a multiple of 8)
-// w4 = return type character ('v' stores nothing, for void and indirect results)
-// w5 = number of double members returned in d0-d3 (0 if none)
-//
-// marg_list layout for ARM64:
-//   bytes 0-63:   x0-x7 integer/pointer register args (8 * 8 bytes)
-//   bytes 64-127: d0-d7 floating-point register args (8 * 8 bytes)
-//   bytes 128+:   stack-passed arguments
-
-  // CFI lets exceptions raised by the invoked method unwind through this frame.
-  .cfi_startproc
-  stp x29, x30, [sp, #-16]!
-  .cfi_def_cfa_offset 16
-  mov x29, sp
-  .cfi_def_cfa w29, 16
-  .cfi_offset w30, -8
-  .cfi_offset w29, -16
-  stp x20, x19, [sp, #-16]!
-  stp x22, x21, [sp, #-16]!
-  .cfi_offset w19, -24
-  .cfi_offset w20, -32
-  .cfi_offset w21, -40
-  .cfi_offset w22, -48
-
-  mov x19, x0    // x19 = msgSend function pointer
-  mov x20, x1    // x20 = retdata pointer
-  mov w21, w4    // w21 = return type character
-  mov w22, w5    // w22 = returned double member count
-  mov x9, x2     // x9 = args pointer
-
-  // Copy stack arguments if frame_length > 128
-  cmp x3, #128
-  b.le Lno_stack_args_arm64
-
-  sub x10, x3, #128    // number of stack arg bytes
-  // Align stack allocation to 16 bytes
-  add x10, x10, #15
-  and x10, x10, #-16
-  sub sp, sp, x10
-
-  // Copy stack args
-  add x11, x9, #128    // source = args + 128
-  mov x12, sp          // dest = sp
-  sub x13, x3, #128    // remaining bytes
-Lcopy_loop_arm64:
-  ldr x14, [x11], #8
-  str x14, [x12], #8
-  subs x13, x13, #8
-  b.gt Lcopy_loop_arm64
-
-Lno_stack_args_arm64:
-  ldp d0, d1, [x9, #64]
-  ldp d2, d3, [x9, #80]
-  ldp d4, d5, [x9, #96]
-  ldp d6, d7, [x9, #112]
-
-  ldp x6, x7, [x9, #48]
-  ldp x4, x5, [x9, #32]
-  ldp x2, x3, [x9, #16]
-  ldp x0, x1, [x9, #0]
-  mov x8, x20
-
-  blr x19
-
-  cmp w21, #0x76       // 'v': nothing to store
-  b.eq Ldone_arm64
-  cbnz w22, Lhfaret_arm64
-
-  stp x0, x1, [x20]
-  cmp w21, #0x66       // 'f' = float
-  b.eq Lfloatret_arm64
-  cmp w21, #0x64       // 'd' = double
-  b.eq Ldoubleret_arm64
-  cmp w21, #0x44       // 'D' = long double (== double on ARM64)
-  b.eq Ldoubleret_arm64
-  b Ldone_arm64
-
-Lfloatret_arm64:
-  str s0, [x20]
-  b Ldone_arm64
-
-Ldoubleret_arm64:
-  str d0, [x20]
-  b Ldone_arm64
-
-Lhfaret_arm64:
-  stp d0, d1, [x20]
-  stp d2, d3, [x20, #16]
-
-Ldone_arm64:
-  sub sp, x29, #32
-  ldp x22, x21, [sp], #16
-  ldp x20, x19, [sp], #16
-  ldp x29, x30, [sp], #16
-  ret
-  .cfi_endproc
-
-#else
-#error Unsupported architecture for NSInvoke
 #endif
 
 

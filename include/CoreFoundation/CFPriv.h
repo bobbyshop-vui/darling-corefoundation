@@ -86,9 +86,6 @@ CF_EXPORT CFURLRef _CFURLCreateFromPropertyListRepresentation(CFAllocatorRef all
 
 CF_EXPORT void CFPreferencesFlushCaches(void);
 
-// Keeps the process's preference changes in memory only, never saving them, while set.
-CF_EXPORT void _CFPrefsSetReadOnly(Boolean flag);
-
 
 
 #if TARGET_OS_WIN32
@@ -276,10 +273,6 @@ typedef CF_ENUM(CFIndex, CFSystemVersion) {
 };
 
 CF_EXPORT Boolean _CFExecutableLinkedOnOrAfter(CFSystemVersion version);
-
-/* True when the running application has the bundle identifier and a
-   CFBundleShortVersionString below the version (see CFAppVersionCheck.c). */
-CF_EXPORT Boolean _CFAppVersionCheckLessThan(CFStringRef bundleID, int linkedOnAnOlderSystemThan, double versionNumberLessThan);
 
 
 typedef CF_ENUM(CFIndex, CFStringCharacterClusterType) {
@@ -657,10 +650,6 @@ CF_EXPORT CFArrayRef CFDateFormatterCreateDateFormatsFromTemplates(CFAllocatorRe
 CF_EXPORT CFNotificationCenterRef CFNotificationCenterGetDistributedCenter(void);
 #endif
 
-// Whether notifications reach the observers of a process that has been suspended (an application that is inactive); see the distributed center.
-CF_EXPORT void CFNotificationCenterSetSuspended(CFNotificationCenterRef center, Boolean suspended);
-CF_EXPORT Boolean CFNotificationCenterIsSuspended(CFNotificationCenterRef center);
-
 CF_EXPORT const CFStringRef kCFNumberFormatterUsesCharacterDirection CF_AVAILABLE(10_9, 6_0);	// CFBoolean
 CF_EXPORT const CFStringRef kCFDateFormatterUsesCharacterDirection CF_AVAILABLE(10_9, 6_0);	// CFBoolean
 
@@ -673,12 +662,6 @@ void __CFRunLoopSetOptionsReason(int opts, CFStringRef reason);
 
 // i'm guessing this is related to Marzipan (Apple's name for UIKit on macOS)
 int _CFMZEnabled(void);
-
-// Web service providers (e.g. the web search engine offered by "Search With ..." menu items).
-// The second argument's meaning is unknown; callers seen so far pass NULL.
-CF_EXPORT const CFStringRef kCFWebServicesTypeWebSearch;
-CF_EXPORT const CFStringRef kCFWebServicesProviderDefaultDisplayNameKey;
-CF_EXPORT CFDictionaryRef _CFWebServicesCopyProviderInfo(CFStringRef serviceType, void *reserved);
 
 CF_EXTERN_C_END
 

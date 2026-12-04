@@ -8,12 +8,7 @@
 #include "CFBase.h"
 #include "CFRuntime.h"
 #include "CFStringTokenizer.h"
-#include <stdint.h>
-#include <stdlib.h>
 #include <unicode/ubrk.h>
-#include <unicode/uchar.h>
-#include <unicode/ustring.h>
-#include <unicode/utf16.h>
 
 #define TYPE_MASK 0x000000FF
 
@@ -24,8 +19,6 @@ struct __CFStringTokenizer {
     CFOptionFlags _options;
     CFLocaleRef _locale;
     UBreakIterator *_break_itr;
-    UChar *_text; // owned UTF-16 text; the break iterator keeps a pointer to it
-    CFRange _token; // the current token, {kCFNotFound, 0} when there is none
 };
 
 static void __CFStringTokenizerDeallocate(CFTypeRef cf) {
@@ -41,76 +34,8 @@ static void __CFStringTokenizerDeallocate(CFTypeRef cf) {
     if (tokenizer->_break_itr) {
         ubrk_close(tokenizer->_break_itr);
     }
-
-    free(tokenizer->_text);
 }
 
-static Boolean __CFStringTokenizerIsValidRange(CFStringRef string, CFRange range) {
-    CFIndex len = CFStringGetLength(string);
-    return range.location >= 0 && range.length >= 0 && range.location <= len && range.length <= len - range.location;
-}
-
-static UChar *__CFStringTokenizerCopyText(CFStringRef string, CFRange range) {
-    UChar *text = malloc((range.length + 1) * sizeof(UChar));
-    if (text == NULL) {
-        return NULL;
-    }
-    CFStringGetCharacters(string, range, (UniChar *)text);
-    text[range.length] = 0;
-    return text;
-}
-
-// GUESS: a paragraph token runs up to and including its separator, and the separators are CR, LF,
-// CRLF and U+2029 (not NEL or U+2028). The separator set is the one CFStringGetParagraphBounds uses
-// in this repository (isALineSeparatorTypeCharacter with includeLineEndings false, CFString.c)
-// and documents publicly; the tokenizer reference says neither for the paragraph unit.
-static UBreakIterator *__CFStringTokenizerOpenParagraphIterator(const UChar *text, CFIndex len) {
-    static const char rules[] = "$Sep = [\\u000A\\u000D\\u2029];\n"
-                                "[^$Sep]* (\\u000D \\u000A | $Sep) | [^$Sep]+;\n";
-    UChar urules[sizeof(rules)];
-    u_uastrcpy(urules, rules);
-    UParseError parseError;
-    UErrorCode err = U_ZERO_ERROR;
-    return ubrk_openRules(urules, -1, text, len, &parseError, &err);
-}
-
-static CFStringTokenizerTokenType __CFStringTokenizerInvalidateToken(struct __CFStringTokenizer *tokenizer) {
-    tokenizer->_token = CFRangeMake(kCFNotFound, 0);
-    return kCFStringTokenizerTokenNone;
-}
-
-static Boolean __CFStringTokenizerHasDigit(const UChar *text, int32_t start, int32_t end) {
-    int32_t i = start;
-    while (i < end) {
-        UChar32 c;
-        U16_NEXT(text, i, end, c);
-        if (u_isdigit(c)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// Classifies the segment [start, end) the break iterator just produced; status is its ICU rule
-// status. Returns kCFStringTokenizerTokenNone for a segment that is not a token of the unit.
-// GUESS: kCFStringTokenizerUnitWord skips the segments ICU gives no word status (white space,
-// punctuation, symbols); the reference only says that UnitWordBoundary also returns the space
-// between words. The number mask ("appears to contain a number") is set for a token that
-// contains a decimal digit (general category Nd), for both word units.
-static CFStringTokenizerTokenType __CFStringTokenizerSegmentType(struct __CFStringTokenizer *tokenizer, int32_t status, int32_t start, int32_t end) {
-    CFOptionFlags unit = tokenizer->_options & TYPE_MASK;
-    if (unit != kCFStringTokenizerUnitWord && unit != kCFStringTokenizerUnitWordBoundary) {
-        return kCFStringTokenizerTokenNormal;
-    }
-
-    if (status >= UBRK_WORD_NONE && status < UBRK_WORD_NONE_LIMIT && unit == kCFStringTokenizerUnitWord) {
-        return kCFStringTokenizerTokenNone;
-    }
-    if (__CFStringTokenizerHasDigit(tokenizer->_text, start, end)) {
-        return kCFStringTokenizerTokenNormal | kCFStringTokenizerTokenHasHasNumbersMask;
-    }
-    return kCFStringTokenizerTokenNormal;
-}
 
 static CFTypeID __kCFStringTokenizerTypeID = _kCFRuntimeNotATypeID;
 
@@ -141,10 +66,6 @@ CFTypeID CFStringTokenizerGetTypeID(void) {
 #define BUFFER_SIZE 768
 
 CFStringTokenizerRef CFStringTokenizerCreate(CFAllocatorRef allocator, CFStringRef string, CFRange range, CFOptionFlags options, CFLocaleRef locale) {
-    if (string == NULL || !__CFStringTokenizerIsValidRange(string, range)) {
-        return NULL;
-    }
-
     CFIndex size = sizeof(struct __CFStringTokenizer) - sizeof(CFRuntimeBase);
     struct __CFStringTokenizer *tokenizer = (struct __CFStringTokenizer *)_CFRuntimeCreateInstance(allocator, CFStringTokenizerGetTypeID(), size, NULL);
     tokenizer->_string = CFStringCreateCopy(allocator, string);
@@ -157,7 +78,7 @@ CFStringTokenizerRef CFStringTokenizerCreate(CFAllocatorRef allocator, CFStringR
     }
 
 
-    CFStringRef localeName = CFLocaleGetIdentifier(tokenizer->_locale);
+    CFStringRef localeName = locale ? CFLocaleGetIdentifier(locale) : CFSTR("");
     char buffer[BUFFER_SIZE];
     const char *cstr = CFStringGetCStringPtr(localeName, kCFStringEncodingASCII);
     if (NULL == cstr) {
@@ -171,7 +92,7 @@ CFStringTokenizerRef CFStringTokenizerCreate(CFAllocatorRef allocator, CFStringR
         return NULL;
     }
 
-    UBreakIteratorType type = UBRK_CHARACTER;
+    UBreakIteratorType type;
     // UBRK_CHARACTER, UBRK_WORD, UBRK_LINE, UBRK_SENTENCE
     switch (options & TYPE_MASK) { // mask off the high bits since they can be options
         case kCFStringTokenizerUnitWord:
@@ -179,25 +100,29 @@ CFStringTokenizerRef CFStringTokenizerCreate(CFAllocatorRef allocator, CFStringR
             type = UBRK_WORD;
             break;
         case kCFStringTokenizerUnitSentence:
+        case kCFStringTokenizerUnitParagraph: // this seems incorrect.
             type = UBRK_SENTENCE;
-            break;
-        case kCFStringTokenizerUnitParagraph: // opened from rules below
             break;
         case kCFStringTokenizerUnitLineBreak:
             type = UBRK_LINE;
             break;
     }
 
-    tokenizer->_text = __CFStringTokenizerCopyText(string, range);
-    if (tokenizer->_text == NULL) {
-        CFRelease(tokenizer);
-        return NULL;
+    UChar stack_text[BUFFER_SIZE] = {0};
+    UChar *text = &stack_text[0];
+    CFIndex len = CFStringGetLength(string);
+    if (len > BUFFER_SIZE) {
+        text = malloc(len * sizeof(UChar));
+        if (text == NULL) {
+            CFRelease(tokenizer);
+            return NULL;
+        }
     }
-    if ((options & TYPE_MASK) == kCFStringTokenizerUnitParagraph) {
-        tokenizer->_break_itr = __CFStringTokenizerOpenParagraphIterator(tokenizer->_text, range.length);
-    } else {
-        UErrorCode err = U_ZERO_ERROR;
-        tokenizer->_break_itr = ubrk_open(type, cstr, tokenizer->_text, range.length, &err);
+    CFStringGetCharacters(string, CFRangeMake(0, len), (UniChar *)text);
+    UErrorCode err = 0;
+    tokenizer->_break_itr = ubrk_open(type, cstr, text, len, &err);
+    if (text != &stack_text[0]) {
+        free(text);
     }
 
     if (tokenizer->_break_itr == NULL) {
@@ -205,95 +130,59 @@ CFStringTokenizerRef CFStringTokenizerCreate(CFAllocatorRef allocator, CFStringR
         return NULL;
     }
 
-    __CFStringTokenizerInvalidateToken(tokenizer);
     return tokenizer;
 }
 
+/*
+This requires a fairly massive database and heuristic modeling of langauge.
 CFStringRef CFStringTokenizerCopyBestStringLanguage(CFStringRef string, CFRange range) {
-	(void)string;
-	(void)range;
-	return NULL;
+
 }
+*/
 
 void CFStringTokenizerSetString(CFStringTokenizerRef tokenizer, CFStringRef string, CFRange range) {
-    if (tokenizer == NULL || string == NULL || !__CFStringTokenizerIsValidRange(string, range)) {
-        return;
-    }
 
-    UChar *text = __CFStringTokenizerCopyText(string, range);
-    if (text == NULL) {
-        return;
+#warning TODO: range is not handled currently
+
+    UChar stack_text[BUFFER_SIZE] = { 0 };
+    UChar *text = &stack_text[0];
+    CFIndex len = CFStringGetLength(string);
+    if (len > BUFFER_SIZE) {
+        text = malloc(len * sizeof(UChar));
+        if (text == NULL) {
+            return;
+        }
     }
-    UErrorCode err = U_ZERO_ERROR;
-    ubrk_setText(tokenizer->_break_itr, text, range.length, &err);
-    if (U_FAILURE(err)) {
+    CFStringGetCharacters(string, CFRangeMake(0, len), (UniChar *)text);
+    UErrorCode err = 0;
+    ubrk_setText(tokenizer->_break_itr, text, len, &err);
+    if (text != &stack_text[0]) {
         free(text);
-        return;
-    }
-
-    CFStringRef copy = CFStringCreateCopy(NULL, string);
-    if (copy == NULL) {
-        // Restore the previous text; the caller observes an unchanged tokenizer.
-        err = U_ZERO_ERROR;
-        ubrk_setText(tokenizer->_break_itr, tokenizer->_text, tokenizer->_range.length, &err);
-        free(text);
-        return;
-    }
-
-    CFRelease(tokenizer->_string);
-    tokenizer->_string = copy;
-    tokenizer->_range = range;
-    free(tokenizer->_text);
-    tokenizer->_text = text;
-    __CFStringTokenizerInvalidateToken(tokenizer);
+    }  
 }
 
 CFStringTokenizerTokenType CFStringTokenizerGoToTokenAtIndex(CFStringTokenizerRef tokenizer, CFIndex index) {
-    if (index < tokenizer->_range.location) {
-        return __CFStringTokenizerInvalidateToken(tokenizer);
+    int32_t res = ubrk_following(tokenizer->_break_itr, index);
+    if (res == UBRK_DONE) {
+        return kCFStringTokenizerTokenNone;
+    } else {
+        return kCFStringTokenizerTokenNormal;
     }
-    CFIndex localIndex = index - tokenizer->_range.location;
-    if (localIndex >= tokenizer->_range.length || localIndex > INT32_MAX) {
-        return __CFStringTokenizerInvalidateToken(tokenizer);
-    }
-
-    int32_t end = ubrk_following(tokenizer->_break_itr, (int32_t)localIndex);
-    if (end == UBRK_DONE) {
-        return __CFStringTokenizerInvalidateToken(tokenizer);
-    }
-
-    // the status describes the segment that ends at end; read it before moving the iterator
-    int32_t status = ubrk_getRuleStatus(tokenizer->_break_itr);
-    int32_t start = ubrk_previous(tokenizer->_break_itr);
-    ubrk_next(tokenizer->_break_itr);
-    CFStringTokenizerTokenType type = __CFStringTokenizerSegmentType(tokenizer, status, start, end);
-    if (type == kCFStringTokenizerTokenNone) {
-        // GUESS: an index inside a segment the unit skips finds no token and leaves the iterator after that segment.
-        return __CFStringTokenizerInvalidateToken(tokenizer);
-    }
-
-    tokenizer->_token = CFRangeMake(tokenizer->_range.location + start, end - start);
-    return type;
 }
 
 CFStringTokenizerTokenType CFStringTokenizerAdvanceToNextToken(CFStringTokenizerRef tokenizer) {
-    for (;;) {
-        int32_t start = ubrk_current(tokenizer->_break_itr);
-        int32_t end = ubrk_next(tokenizer->_break_itr);
-        if (end == UBRK_DONE) {
-            return __CFStringTokenizerInvalidateToken(tokenizer);
-        }
-
-        CFStringTokenizerTokenType type = __CFStringTokenizerSegmentType(tokenizer, ubrk_getRuleStatus(tokenizer->_break_itr), start, end);
-        if (type != kCFStringTokenizerTokenNone) {
-            tokenizer->_token = CFRangeMake(tokenizer->_range.location + start, end - start);
-            return type;
-        }
-    }
+    int32_t type = ubrk_next(tokenizer->_break_itr);
+    return type == UBRK_DONE ? kCFStringTokenizerTokenNone : kCFStringTokenizerTokenNormal;
 }
 
 CFRange CFStringTokenizerGetCurrentTokenRange(CFStringTokenizerRef tokenizer) {
-    return tokenizer->_token;
+    int32_t prev = ubrk_previous(tokenizer->_break_itr);
+    int32_t curr = ubrk_next(tokenizer->_break_itr);
+    if (curr == UBRK_DONE) {
+        return CFRangeMake(0, -1);
+    } else {
+        return CFRangeMake(prev, curr - prev);
+    }
 }
 
 CFTypeRef CFStringTokenizerCopyCurrentTokenAttribute(CFStringTokenizerRef tokenizer, CFOptionFlags attribute) {
@@ -307,3 +196,4 @@ CFIndex CFStringTokenizerGetCurrentSubTokens(CFStringTokenizerRef tokenizer, CFR
 
 }
 */
+

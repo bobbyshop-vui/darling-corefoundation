@@ -31,7 +31,6 @@
 #include <CoreFoundation/CFRuntime.h>
 #include "CFInternal.h"
 #include "CFPriv.h"
-#include "CFLocaleInternal.h"
 #include <unicode/ucal.h>
 
 #define BUFFER_SIZE 512
@@ -131,15 +130,12 @@ static void __CFCalendarZapCal(CFCalendarRef calendar) {
     calendar->_cal = NULL;
 }
 
-extern void __CFLocaleApplyCalendarPrefs(CFLocaleRef locale, CFStringRef calendarID, CFCalendarRef calendar);
-
 CFCalendarRef CFCalendarCopyCurrent(void) {
     CFLocaleRef locale = CFLocaleCopyCurrent();
     CFCalendarRef calID = (CFCalendarRef)CFLocaleGetValue(locale, kCFLocaleCalendarIdentifier);
     if (calID) {
         CFCalendarRef calendar = CFCalendarCreateWithIdentifier(kCFAllocatorSystemDefault, (CFStringRef)calID);
         CFCalendarSetLocale(calendar, locale);
-        __CFLocaleApplyCalendarPrefs(locale, (CFStringRef)calID, calendar);
 	CFRelease(locale);
         return calendar;
     }
@@ -150,28 +146,18 @@ CFCalendarRef CFCalendarCreateWithIdentifier(CFAllocatorRef allocator, CFStringR
     if (allocator == NULL) allocator = __CFGetDefaultAllocator();
     __CFGenericValidateType(allocator, CFAllocatorGetTypeID());
     __CFGenericValidateType(identifier, CFStringGetTypeID());
-    CFStringRef canonicalIdent = NULL;
-    if (CFEqual(kCFCalendarIdentifierGregorian, identifier)) canonicalIdent = kCFCalendarIdentifierGregorian;
-    else if (CFEqual(kCFCalendarIdentifierBuddhist, identifier)) canonicalIdent = kCFCalendarIdentifierBuddhist;
-    else if (CFEqual(kCFCalendarIdentifierJapanese, identifier)) canonicalIdent = kCFCalendarIdentifierJapanese;
-    else if (CFEqual(kCFCalendarIdentifierIslamic, identifier)) canonicalIdent = kCFCalendarIdentifierIslamic;
-    else if (CFEqual(kCFCalendarIdentifierIslamicCivil, identifier)) canonicalIdent = kCFCalendarIdentifierIslamicCivil;
-    else if (CFEqual(kCFCalendarIdentifierHebrew, identifier)) canonicalIdent = kCFCalendarIdentifierHebrew;
-    else if (CFEqual(kCFCalendarIdentifierChinese, identifier)) canonicalIdent = kCFCalendarIdentifierChinese;
-    else if (CFEqual(kCFCalendarIdentifierRepublicOfChina, identifier)) canonicalIdent = kCFCalendarIdentifierRepublicOfChina;
-    else if (CFEqual(kCFCalendarIdentifierPersian, identifier)) canonicalIdent = kCFCalendarIdentifierPersian;
-    else if (CFEqual(kCFCalendarIdentifierIndian, identifier)) canonicalIdent = kCFCalendarIdentifierIndian;
-    else if (CFEqual(kCFCalendarIdentifierISO8601, identifier)) canonicalIdent = kCFCalendarIdentifierISO8601;
-    else if (CFEqual(kCFCalendarIdentifierCoptic, identifier)) canonicalIdent = kCFCalendarIdentifierCoptic;
-    else if (CFEqual(kCFCalendarIdentifierEthiopicAmeteMihret, identifier)) canonicalIdent = kCFCalendarIdentifierEthiopicAmeteMihret;
-    else if (CFEqual(kCFCalendarIdentifierEthiopicAmeteAlem, identifier)) canonicalIdent = kCFCalendarIdentifierEthiopicAmeteAlem;
-    else if (CFEqual(kCFCalendarIdentifierIslamicTabular, identifier)) canonicalIdent = kCFCalendarIdentifierIslamicTabular;
-    else if (CFEqual(kCFCalendarIdentifierIslamicUmmAlQura, identifier)) canonicalIdent = kCFCalendarIdentifierIslamicUmmAlQura;
-
-    if (!canonicalIdent)
-        return NULL;
-
-    identifier = canonicalIdent;
+    // return NULL until Chinese calendar is available
+    if (identifier != kCFGregorianCalendar && identifier != kCFBuddhistCalendar && identifier != kCFJapaneseCalendar && identifier != kCFIslamicCalendar && identifier != kCFIslamicCivilCalendar && identifier != kCFHebrewCalendar) {
+//    if (identifier != kCFGregorianCalendar && identifier != kCFBuddhistCalendar && identifier != kCFJapaneseCalendar && identifier != kCFIslamicCalendar && identifier != kCFIslamicCivilCalendar && identifier != kCFHebrewCalendar && identifier != kCFChineseCalendar) {
+	if (CFEqual(kCFGregorianCalendar, identifier)) identifier = kCFGregorianCalendar;
+	else if (CFEqual(kCFBuddhistCalendar, identifier)) identifier = kCFBuddhistCalendar;
+	else if (CFEqual(kCFJapaneseCalendar, identifier)) identifier = kCFJapaneseCalendar;
+	else if (CFEqual(kCFIslamicCalendar, identifier)) identifier = kCFIslamicCalendar;
+	else if (CFEqual(kCFIslamicCivilCalendar, identifier)) identifier = kCFIslamicCivilCalendar;
+	else if (CFEqual(kCFHebrewCalendar, identifier)) identifier = kCFHebrewCalendar;
+//	else if (CFEqual(kCFChineseCalendar, identifier)) identifier = kCFChineseCalendar;
+	else return NULL;
+    }
     struct __CFCalendar *calendar = NULL;
     uint32_t size = sizeof(struct __CFCalendar) - sizeof(CFRuntimeBase);
     calendar = (struct __CFCalendar *)_CFRuntimeCreateInstance(allocator, CFCalendarGetTypeID(), size, NULL);
@@ -340,12 +326,8 @@ static UCalendarDateFields __CFCalendarGetICUFieldCodeFromChar(char ch) {
     return (UCalendarDateFields)-1;
 }
 
-// Missing from this CF's CFCalendar.h; same value as NSCalendarUnitNanosecond and newer CF's kCFCalendarUnitNanosecond.
-#define __kCFCalendarUnitNanosecond ((CFCalendarUnit)(1UL << 15))
-
 static CFCalendarUnit __CFCalendarGetCalendarUnitFromChar(char ch) {
     switch (ch) {
-    case 'S': return __kCFCalendarUnitNanosecond;
     case 'G': return kCFCalendarUnitEra;
     case 'y': return kCFCalendarUnitYear;
     case 'M': return kCFCalendarUnitMonth;
@@ -360,50 +342,6 @@ static CFCalendarUnit __CFCalendarGetCalendarUnitFromChar(char ch) {
     case 'F': return kCFCalendarUnitWeekdayOrdinal;
     }
     return (UCalendarDateFields)-1;
-}
-
-// Missing from this CF's CFCalendar.h; same value as NSCalendarUnitTimeZone.
-#define __kCFCalendarUnitTimeZone ((CFCalendarUnit)(1UL << 21))
-
-// The calendar unit a date format pattern letter stands for, 0 for a letter that is not counted (am/pm, the fractional
-// second, the localized hour letters 'j' and 'J', the local weekday letters 'e' and 'c', and the like). The letters are
-// those of the CLDR/ICU date format patterns.
-// QUIRK: the letters 'Q' and 'q' (quarter) give the month unit, not the quarter unit; the time zone letters
-// 'z', 'Z', 'O', 'v', 'V', 'x' and 'X' give the time zone unit; 'S' gives nothing; 'e' and 'c' give nothing.
-// Evidence: black-box observation of the private function on macOS 26.7.3 (tier 2), all letters tried one at a time.
-// Test: tests/DateFormatSkeletonUnits.m
-static CFCalendarUnit __CFCalendarUnitFromPatternLetter(UniChar letter) {
-    switch (letter) {
-    case 'G': return kCFCalendarUnitEra;
-    case 'y': case 'u': case 'U': case 'r': return kCFCalendarUnitYear;
-    case 'Y': return kCFCalendarUnitYearForWeekOfYear;
-    case 'Q': case 'q': case 'M': case 'L': return kCFCalendarUnitMonth;
-    case 'w': return kCFCalendarUnitWeekOfYear;
-    case 'W': return kCFCalendarUnitWeekOfMonth;
-    case 'd': case 'D': return kCFCalendarUnitDay;
-    case 'F': return kCFCalendarUnitWeekdayOrdinal;
-    case 'E': return kCFCalendarUnitWeekday;
-    case 'h': case 'H': case 'K': case 'k': return kCFCalendarUnitHour;
-    case 'm': return kCFCalendarUnitMinute;
-    case 's': return kCFCalendarUnitSecond;
-    case 'z': case 'Z': case 'O': case 'v': case 'V': case 'x': case 'X': return __kCFCalendarUnitTimeZone;
-    }
-    return 0;
-}
-
-// Private SPI (SwiftUI built from OpenSwiftUI imports it): the union of the calendar units of the fields a date
-// format pattern contains, 0 for NULL. The signature is the one OpenSwiftUI's own source declares; the result was
-// observed on macOS 26.7.3 for every pattern letter.
-// QUIRK: quoted text is not treated as literal: the letters between apostrophes count like any other (the pattern
-// "'day of year' h" gives year, day and hour). Evidence: black-box observation on macOS 26.7.3 (tier 2).
-// Test: tests/DateFormatSkeletonUnits.m
-CF_EXPORT CFCalendarUnit _CFCalendarGetUnitsFromDateFormat(CFStringRef format) {
-    if (format == NULL) return 0;
-    CFCalendarUnit units = 0;
-    for (CFIndex idx = 0, cnt = CFStringGetLength(format); idx < cnt; idx++) {
-        units |= __CFCalendarUnitFromPatternLetter(CFStringGetCharacterAtIndex(format, idx));
-    }
-    return units;
 }
 
 CFRange CFCalendarGetMinimumRangeOfUnit(CFCalendarRef calendar, CFCalendarUnit unit) {
@@ -509,17 +447,6 @@ static void __CFCalendarSetToFirstInstant(CFCalendarRef calendar, CFCalendarUnit
 	    ucal_setMillis(calendar->_cal, bad_udate, &status);
 	} while (ucal_get(calendar->_cal, UCAL_ERA, &status) < target_era);
     }
-}
-
-// Initial add step (as a power of two) per CFCalendarUnit bit position, through Nanosecond (1 << 15),
-// whose 'S' difference is counted in ICU milliseconds.
-static const int __CFCalendarMultipleTable[] = {0, 0, 16, 19, 24, 26, 24, 28, 14, 14, 14, 14, 14, 14, 16, 30};
-
-static Boolean __CFCalendarGetInitialMultiple(CFCalendarUnit unit, int *multiple) {
-    int idx = flsl(unit) - 1;
-    if (idx < 0 || idx >= (int)(sizeof(__CFCalendarMultipleTable) / sizeof(__CFCalendarMultipleTable[0]))) return false;
-    *multiple = 1 << __CFCalendarMultipleTable[idx];
-    return true;
 }
 
 static Boolean __validUnits(CFCalendarUnit smaller, CFCalendarUnit bigger) {
@@ -764,9 +691,9 @@ CFIndex CFCalendarGetOrdinalityOfUnit(CFCalendarRef calendar, CFCalendarUnit sma
 	__CFCalendarSetToFirstInstant(calendar, biggerUnit, at);
 	UDate curr = ucal_getMillis(calendar->_cal, &status);
         UDate goal = floor((at + kCFAbsoluteTimeIntervalSince1970) * 1000.0);
-	int multiple;
-	if (smallField == (UCalendarDateFields)-1 || !__CFCalendarGetInitialMultiple(smallerUnit, &multiple)) return kCFNotFound;
 	result = 1;
+	const int multiple_table[] = {0, 0, 16, 19, 24, 26, 24, 28, 14, 14, 14};
+	int multiple = (1 << multiple_table[flsl(smallerUnit) - 1]);
 	Boolean divide = false, alwaysDivide = false;
 	while (curr < goal) {
 	    ucal_add(calendar->_cal, smallField, multiple, &status);
@@ -899,9 +826,8 @@ Boolean _CFCalendarGetComponentDifferenceV(CFCalendarRef calendar, CFAbsoluteTim
 	char ch = *componentDesc;
 	while (ch) {
 	    UCalendarDateFields field = __CFCalendarGetICUFieldCodeFromChar(ch);
-	    int multiple;
-	    if (!__CFCalendarGetInitialMultiple(__CFCalendarGetCalendarUnitFromChar(ch), &multiple)) return false;
-	    multiple *= direction;
+	    const int multiple_table[] = {0, 0, 16, 19, 24, 26, 24, 28, 14, 14, 14};
+	    int multiple = direction * (1 << multiple_table[flsl(__CFCalendarGetCalendarUnitFromChar(ch)) - 1]);
 	    Boolean divide = false, alwaysDivide = false;
 	    int result = 0;
 	    while ((direction > 0 && curr < goal) || (direction < 0 && goal < curr)) {

@@ -31,6 +31,7 @@ add_definitions(-DCF_BUILDING_CF
 
 set(cf_c_sources
 	CFApplicationPreferences.c
+	XcodeLazySymbols.c
 	CFArray.c
 	CFAttributedString.c
 	CFBag.c
@@ -56,7 +57,6 @@ set(cf_c_sources
 	CFDateFormatter.c
 	CFDictionary.c
 	CFError.c
-	CFFileDescriptor.c
 	CFFileUtilities.c
 	CFCharacterSet.c
 	CFICUConverters.c
@@ -66,7 +66,6 @@ set(cf_c_sources
 	CFMachPort.c
 	CFMessagePort.c
 	CFNotificationCenter.c
-	CFDistributedNotification.c
 	CFNumber.c
 	CFNumberFormatter.c
 	CFOldStylePList.c
@@ -113,26 +112,11 @@ set(cf_c_sources
 	CFXMLPreferencesDomain.c
 	CFXMLTree.c
 	CFURLEnumerator.c
-	CFBundle_ResourceMap.c
 	CFXPCBridge.c
-	CFPasteboard.c
-	CFPasteboardService.c
-	CFPasteboardStore.c
-	CFAppVersionCheck.c
-)
-
-# CFURLComponents comes unmodified from the swift-corelibs-foundation
-# submodule; the shim directory supplies the runtime header it expects.
-set(scf_cf_dir ${CMAKE_CURRENT_SOURCE_DIR}/submodules/swift-corelibs-foundation/CoreFoundation)
-set(cf_urlcomponents_sources
-	${scf_cf_dir}/URL.subproj/CFURLComponents.c
-	${scf_cf_dir}/URL.subproj/CFURLComponents_URIParser.c
-	${CMAKE_CURRENT_SOURCE_DIR}/cfurlcomponents-shim/CFURLComponentsRegistration.c
 )
 
 set(cf_sources
 	${cf_c_sources}
-	${cf_urlcomponents_sources}
 	# CFStubs.m
 	NSArray.m
 	NSAttributedString.m
@@ -140,7 +124,6 @@ set(cf_sources
 	NSCache.m
 	NSCalendar.m
 	NSCFType.m
-	NSConstantCollections.m
 	NSConstantString.m
 	NSData.m
 	NSDateComponents.m
@@ -165,14 +148,12 @@ set(cf_sources
 	NSObject.m
 	NSOrderedSet.m
 	NSOutputStream.m
-	NSPort.m
 	NSPropertyList.m
 	NSRunLoop.m
 	NSSet.m
 	NSSharedKeyDictionary.m
 	NSSharedKeySet.m
 	NSStream.m
-	CFStringLocalizedFormat.m
 	NSString.m
 	NSTimer.m
 	NSTimeZone.m
@@ -197,8 +178,6 @@ add_separated_framework(CoreFoundation
 	CURRENT_VERSION
 	SOURCES
 		${cf_sources}
-	RESOURCES
-		Info.plist Info.plist
 	VERSION ${FRAMEWORK_VERSION}
 	DEPENDENCIES
 		objc
@@ -225,17 +204,8 @@ set_property(TARGET CoreFoundation_x86_64 APPEND_STRING PROPERTY
   LINK_FLAGS " -Wl,-reexported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/reexport_x86_64.exp \
 	-Wl,-alias,_OBJC_CLASS_\\$___NSCFConstantString,___CFConstantStringClassReference")
 endif (TARGET_x86_64)
-if (TARGET_ARM64)
-set_property(TARGET CoreFoundation_arm64 APPEND_STRING PROPERTY
-  LINK_FLAGS " -Wl,-reexported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/reexport_arm64.exp \
-	-Wl,-alias,_OBJC_CLASS_\\$___NSCFConstantString,___CFConstantStringClassReference")
-endif (TARGET_ARM64)
 
 set_source_files_properties(${cf_c_sources} PROPERTIES COMPILE_FLAGS "-x objective-c")
-# Plain C, with the shim header found before and the submodule's Base.subproj
-# (for CFOverflow.h) only after this tree's own headers.
-set_source_files_properties(${cf_urlcomponents_sources} PROPERTIES
-	COMPILE_FLAGS "-x c -I${CMAKE_CURRENT_SOURCE_DIR}/cfurlcomponents-shim -idirafter ${scf_cf_dir}/Base.subproj")
 
 add_darling_executable(plconvert plconvert.c)
 target_link_libraries(plconvert CoreFoundation)

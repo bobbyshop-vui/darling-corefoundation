@@ -13,7 +13,7 @@
 
 + (BOOL)supportsSecureCoding
 {
-    return YES;
+    return NO;
 }
 
 + (id)null
@@ -43,7 +43,7 @@
 
 - (id)copyWithZone:(NSZone *)zone
 {
-    return [self retain];
+    return (id)kCFNull;
 }
 
 SINGLETON_RR()

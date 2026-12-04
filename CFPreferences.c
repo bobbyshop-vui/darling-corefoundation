@@ -206,10 +206,13 @@ static CFURLRef _preferencesDirectoryForUserHostSafetyLevel(CFStringRef userName
     //    if (hostName != kCFPreferencesCurrentHost && hostName != kCFPreferencesAnyHost) return NULL; // Arbitrary host access not permitted
     if (userName == kCFPreferencesAnyUser) {
         if (!home) home = CFURLCreateWithFileSystemPath(alloc, CFSTR("/Library/Preferences/"), kCFURLPOSIXPathStyle, true);
-        // The system-wide directory serves both host selectors: there is no
-        // per-host variant of the any-user domains.
         levels = 1;
-        url = home;
+        if (hostName == kCFPreferencesCurrentHost) url = home;
+        else {
+            url = CFURLCreateWithFileSystemPathRelativeToBase(alloc, CFSTR("Network/"), kCFURLPOSIXPathStyle, true, home);
+            levels ++;
+            CFRelease(home);
+        }
     } else {
         home = CFCopyHomeDirectoryURLForUser((userName == kCFPreferencesCurrentUser) ? NULL : userName);
         if (home) {
@@ -235,26 +238,7 @@ static CFURLRef  _preferencesDirectoryForUserHost(CFStringRef  userName, CFStrin
     return _preferencesDirectoryForUserHostSafetyLevel(userName, hostName, __CFSafeLaunchLevel);
 }
 
-// Preference files are binary property lists, as on macOS. XML cannot
-// represent every value a domain can hold: it has no 32-bit reals and no
-// negative zero, so those would change on the next read.
-static Boolean __CFPreferencesWritesXML = false;
-
-// While set, the process keeps preference changes in memory only (see _CFPrefsSetReadOnly).
-static _Atomic(Boolean) __CFPreferencesReadOnly = false;
-
-// QUIRK: while read-only, setting or removing a value still changes what this process reads back
-// and synchronizing still reports success, but nothing is written to disk, then or after
-// read-only is turned off; values set after turning it off are saved as usual. Not documented.
-// Evidence: black-box observation on macOS 26.7.3 (tier 2), checking with a second process and
-// `defaults read`. Test: tests/cfprefs-set-read-only.c.
-void _CFPrefsSetReadOnly(Boolean flag) {
-    __CFPreferencesReadOnly = flag;
-}
-
-CF_PRIVATE Boolean __CFPreferencesIsReadOnly(void) {
-    return __CFPreferencesReadOnly;
-}
+static Boolean __CFPreferencesWritesXML = true;
 
 Boolean __CFPreferencesShouldWriteXML(void) {
     return __CFPreferencesWritesXML;
@@ -262,14 +246,6 @@ Boolean __CFPreferencesShouldWriteXML(void) {
 
 static CFLock_t domainCacheLock = CFLockInit;
 static CFMutableDictionaryRef  domainCache = NULL; // mutable
-static Boolean domainCacheExitHandlerInstalled = false;
-
-// Changes made with CFPreferencesSetAppValue() and friends are stored for the application even when it exits
-// before anything synchronizes them, as the preferences daemon does on macOS. Without a daemon the process
-// writes the changed domains itself when it exits normally.
-static void __CFPreferencesSynchronizeAtExit(void) {
-    _CFSynchronizeDomainCache();
-}
 
 // Public API
 
@@ -550,18 +526,11 @@ CFPreferencesDomainRef _CFPreferencesStandardDomain(CFStringRef  domainName, CFS
     CFPreferencesDomainRef domain;
     CFStringRef  domainKey;
     Boolean shouldReleaseDomain = true;
-    // The any-user domains live in /Library/Preferences whichever host is
-    // named, so both selectors must reach the same cached domain.
-    if (userName == kCFPreferencesAnyUser) hostName = kCFPreferencesAnyHost;
      domainKey = _CFPreferencesStandardDomainCacheKey(domainName, userName, hostName);
     __CFLock(&domainCacheLock);
     if (!domainCache) {
         CFAllocatorRef alloc = __CFPreferencesAllocator();
         domainCache = CFDictionaryCreateMutable(alloc, 0, & kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    }
-    if (!domainCacheExitHandlerInstalled) {
-        domainCacheExitHandlerInstalled = true;
-        atexit(__CFPreferencesSynchronizeAtExit);
     }
     domain = (CFPreferencesDomainRef)CFDictionaryGetValue(domainCache, domainKey);
     __CFUnlock(&domainCacheLock);
@@ -633,7 +602,6 @@ CFArrayRef  _CFPreferencesCreateDomainList(CFStringRef  userName, CFStringRef  h
     SInt32 idx, cnt;
     CFStringRef  suffix;
     UInt32 suffixLen;
-    if (userName == kCFPreferencesAnyUser) hostName = kCFPreferencesAnyHost;
     CFURLRef prefDir = _preferencesDirectoryForUserHost(userName, hostName);
     
     if (!prefDir) {
@@ -706,10 +674,14 @@ CFArrayRef  _CFPreferencesCreateDomainList(CFStringRef  userName, CFStringRef  h
         }
         CFDictionaryRef d = _CFPreferencesDomainDeepCopyDictionary(domain);
         keyCount = d ? CFDictionaryGetCount(d) : 0;
-        if (d) CFRelease(d);
-        // A domain without keys stays listed while its file exists: emptying
-        // a domain keeps the file. Only add domains not yet written to disk.
-        if (keyCount != 0 && !CFArrayContainsValue(marray, CFRangeMake(0, CFArrayGetCount(marray)), domainName)) {
+        if (keyCount) CFRelease(d);
+        if (keyCount == 0) {
+            // Domain was deleted
+            SInt32 firstIndexOfValue = CFArrayGetFirstIndexOfValue(marray, CFRangeMake(0, CFArrayGetCount(marray)), domainName);
+            if (0 <= firstIndexOfValue) {
+                CFArrayRemoveValueAtIndex(marray, firstIndexOfValue);
+            }
+        } else if (!CFArrayContainsValue(marray, CFRangeMake(0, CFArrayGetCount(marray)), domainName)) {
             CFArrayAppendValue(marray, domainName);
         }
         CFRelease(domainName);

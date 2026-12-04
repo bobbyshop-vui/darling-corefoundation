@@ -347,16 +347,6 @@ CF_EXPORT CFStringRef  _CFStringCreateWithFormatAndArgumentsAux(CFAllocatorRef a
 CF_EXPORT void _CFStringAppendFormatAndArgumentsAux2(CFMutableStringRef outputString, CFStringRef (*copyDescFunc)(void *, const void *loc), CFStringRef (*contextDescFunc)(void *, const void *, const void *, bool, bool *), CFDictionaryRef formatOptions, CFStringRef formatString, va_list args);
 CF_EXPORT CFStringRef  _CFStringCreateWithFormatAndArgumentsAux2(CFAllocatorRef alloc, CFStringRef (*copyDescFunc)(void *, const void *loc), CFStringRef (*contextDescFunc)(void *, const void *, const void *, bool, bool *), CFDictionaryRef formatOptions, CFStringRef format, va_list arguments);
 
-/* outMetadata receives one dictionary per specifier (including "%%"), in format order, holding the keys below.
-   The replacement ranges describe the output before any contextDescFunc substitution. */
-CF_EXPORT const CFStringRef _kCFStringFormatMetadataReplacementIndexKey;
-CF_EXPORT const CFStringRef _kCFStringFormatMetadataSpecifierRangeLocationInFormatStringKey;
-CF_EXPORT const CFStringRef _kCFStringFormatMetadataSpecifierRangeLengthInFormatStringKey;
-CF_EXPORT const CFStringRef _kCFStringFormatMetadataReplacementRangeLocationKey;
-CF_EXPORT const CFStringRef _kCFStringFormatMetadataReplacementRangeLengthKey;
-CF_EXPORT const CFStringRef _kCFStringFormatMetadataArgumentObjectKey;
-CF_EXPORT CFStringRef _CFStringCreateWithFormatAndArgumentsReturningMetadata(CFAllocatorRef alloc, CFStringRef (*copyDescFunc)(void *, const void *loc), CFStringRef (*contextDescFunc)(void *, const void *, const void *, bool, bool *), CFDictionaryRef formatOptions, CFDictionaryRef formatConfiguration, CFStringRef format, CFArrayRef *outMetadata, va_list arguments);
-
 /* For NSString (and NSAttributedString) usage, mutate with isMutable check
 */
 enum {_CFStringErrNone = 0, _CFStringErrNotMutable = 1, _CFStringErrNilArg = 2, _CFStringErrBounds = 3};
@@ -506,15 +496,6 @@ CF_EXPORT void _CFArrayReplaceValues(CFMutableArrayRef array, CFRange range, con
 typedef CFIndex CFSearchPathEnumerationState;
 CF_EXPORT CFSearchPathEnumerationState __CFStartSearchPathEnumeration(CFSearchPathDirectory dir, CFSearchPathDomainMask domainMask);
 CF_EXPORT CFSearchPathEnumerationState __CFGetNextSearchPathEnumeration(CFSearchPathEnumerationState state, UInt8 *path, CFIndex pathSize);
-
-/* 128-bit CFNumber storage, shared by CFNumber and NSNumber so the two layers
-   agree on it. The type is not part of the public CFNumberType enumeration and
-   the field order below is the in-memory layout. */
-enum { _kCFNumberSInt128Type = 17 };
-typedef struct {
-    int64_t high;
-    uint64_t low;
-} _CFSInt128Struct;
 
 /* For use by NSNumber and CFNumber.
   Hashing algorithm for CFNumber:

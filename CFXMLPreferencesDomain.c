@@ -33,8 +33,6 @@
 #include <CoreFoundation/CFNumber.h>
 #include <CoreFoundation/CFDate.h>
 #include "CFInternal.h"
-
-CF_PRIVATE Boolean __CFPreferencesIsReadOnly(void);
 #include <time.h>
 #if DEPLOYMENT_TARGET_MACOSX
 #include <unistd.h>
@@ -312,17 +310,16 @@ static Boolean _writeXMLFile(CFURLRef url, CFMutableDictionaryRef dict, Boolean 
     Boolean success = false;
     CFAllocatorRef alloc = __CFPreferencesAllocator();
     *tryAgain = false;
-    Boolean skipWrite = false;
     if (CFDictionaryGetCount(dict) == 0) {
-        // A domain whose last key was removed keeps its file, holding an
-        // empty dictionary, as on macOS; don't create a file for a domain
-        // that never had one.
+        // Destroy the file
         CFBooleanRef val = (CFBooleanRef) CFURLCreatePropertyFromResource(alloc, url, kCFURLFileExists, NULL);
-        skipWrite = !(val && CFBooleanGetValue(val));
+        if (val && CFBooleanGetValue(val)) {
+            success = CFURLDestroyResource(url, NULL);
+        } else {
+            success = true;
+        }
         if (val) CFRelease(val);
-        success = skipWrite;
-    }
-    if (!skipWrite) {
+    } else {
         CFPropertyListFormat desiredFormat = __CFPreferencesShouldWriteXML() ? kCFPropertyListXMLFormat_v1_0 : kCFPropertyListBinaryFormat_v1_0;
         CFDataRef data = CFPropertyListCreateData(alloc, dict, desiredFormat, 0, NULL);
         if (data) {
@@ -432,8 +429,7 @@ static void writeXMLValue(CFTypeRef context, void *xmlDomain, CFStringRef key, C
 	// We must append first so key gets another retain (in case we're
 	// about to remove it from the dictionary, and that's the sole reference)
     // This should be a set not an array.
-    // A read-only process changes only its cached value, which is never saved.
-    if (!__CFPreferencesIsReadOnly() && !CFArrayContainsValue(domain->_dirtyKeys, CFRangeMake(0, CFArrayGetCount(domain->_dirtyKeys)), key)) {
+    if (!CFArrayContainsValue(domain->_dirtyKeys, CFRangeMake(0, CFArrayGetCount(domain->_dirtyKeys)), key)) {
 	CFArrayAppendValue(domain->_dirtyKeys, key);
     }
     if (value) {
@@ -500,11 +496,6 @@ static Boolean synchronizeXMLDomain(CFTypeRef context, void *xmlDomain) {
     Boolean success, tryAgain;
     
     __CFLock(&domain->_lock);
-    if (__CFPreferencesIsReadOnly()) {
-        // Keep the cached values, including unsaved ones, and write nothing.
-        __CFUnlock(&domain->_lock);
-        return true;
-    }
     cachedDict = domain->_domainDict;
     changedKeys = domain->_dirtyKeys;
     count = CFArrayGetCount(changedKeys);

@@ -5,79 +5,36 @@
 //  Copyright (c) 2014 Apportable. All rights reserved.
 //
 
-#import <objc/runtime.h>
 #import <Foundation/NSError.h>
 #import <Foundation/NSError_Private.h>
 
 #import <Foundation/NSDictionary.h>
-#import <Foundation/NSArray.h>
-#import <Foundation/NSCoder.h>
-#import <Foundation/NSData.h>
-#import <Foundation/NSDate.h>
-#import <Foundation/NSException.h>
-#import <Foundation/NSSet.h>
-#import <Foundation/NSURL.h>
-#import <Foundation/NSValue.h>
 #import "ForFoundationOnly.h"
 #import "NSObjectInternal.h"
-#import "CFInternal.h"
-#include <pthread.h>
 
 CF_PRIVATE
 @interface __NSCFError : __NSCFType
 @end
 
 
-// These are CoreFoundation's private copies, used by the NSError implementation in this
-// image. The exported constants (NSPOSIXErrorDomain and the rest of NSError.h) are defined by
-// Foundation, which is where binaries built for macOS import them from.
-CF_PRIVATE NSString *const NSCocoaErrorDomain = @"NSCocoaErrorDomain";
-CF_PRIVATE NSString *const NSPOSIXErrorDomain = @"NSPOSIXErrorDomain";
-CF_PRIVATE NSString *const NSOSStatusErrorDomain = @"NSOSStatusErrorDomain";
-CF_PRIVATE NSString *const NSMachErrorDomain = @"NSMachErrorDomain";
-CF_PRIVATE NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
-CF_PRIVATE NSString *const NSLocalizedFailureReasonErrorKey = @"NSLocalizedFailureReason";
-CF_PRIVATE NSString *const NSLocalizedRecoverySuggestionErrorKey = @"NSLocalizedRecoverySuggestion";
-CF_PRIVATE NSString *const NSLocalizedRecoveryOptionsErrorKey = @"NSLocalizedRecoveryOptions";
-CF_PRIVATE NSString *const NSRecoveryAttempterErrorKey = @"NSRecoveryAttempter";
-CF_PRIVATE NSString *const NSHelpAnchorErrorKey = @"NSHelpAnchor";
+NSString *const NSCocoaErrorDomain = @"NSCocoaErrorDomain";
+NSString *const NSPOSIXErrorDomain = @"NSPOSIXErrorDomain";
+NSString *const NSOSStatusErrorDomain = @"NSOSStatusErrorDomain";
+NSString *const NSMachErrorDomain = @"NSMachErrorDomain";
+NSString *const NSUnderlyingErrorKey = @"NSUnderlyingError";
+NSString *const NSLocalizedDescriptionKey = @"NSLocalizedDescription";
+NSString *const NSLocalizedFailureReasonErrorKey = @"NSLocalizedFailureReason";
+NSString *const NSLocalizedRecoverySuggestionErrorKey = @"NSLocalizedRecoverySuggestion";
+NSString *const NSLocalizedRecoveryOptionsErrorKey = @"NSLocalizedRecoveryOptions";
+NSString *const NSRecoveryAttempterErrorKey = @"NSRecoveryAttempter";
+NSString *const NSHelpAnchorErrorKey = @"NSHelpAnchor";
+NSString *const NSStringEncodingErrorKey = @"NSStringEncoding";
+NSString *const NSURLErrorKey = @"NSURL";
+NSString *const NSFilePathErrorKey = @"NSFilePath";
+NSString *const NSDebugDescriptionErrorKey = @"NSDebugDescription";
+NSString *const NSLocalizedFailureErrorKey = @"NSLocalizedFailure";
 
 static NSError *_outOfmemoryError = nil;
-
-// The user info value providers, by domain.
-static NSMutableDictionary *_valueProviders = nil;
-static pthread_mutex_t _valueProvidersLock = PTHREAD_MUTEX_INITIALIZER;
-
-static id (^copyValueProvider(NSString *domain))(NSError *, NSString *)
-{
-    pthread_mutex_lock(&_valueProvidersLock);
-    id (^provider)(NSError *, NSString *) = [[_valueProviders objectForKey:domain] retain];
-    pthread_mutex_unlock(&_valueProvidersLock);
-    return provider;
-}
-
-CF_PRIVATE CFTypeRef _CFErrorCopyValueFromProvider(CFErrorRef err, CFStringRef key)
-{
-    id (^provider)(NSError *, NSString *) = copyValueProvider((NSString *)CFErrorGetDomain(err));
-    if (provider == nil)
-    {
-        return NULL;
-    }
-    id value = [provider((NSError *)err, (NSString *)key) retain];
-    [provider release];
-    return (CFTypeRef)value;
-}
-
-// The user info's value for the key, or else the domain's value provider's.
-static id userInfoValue(NSError *error, NSString *key)
-{
-    id value = [[error userInfo] objectForKey:key];
-    if (value == nil)
-    {
-        value = [(id)_CFErrorCopyValueFromProvider((CFErrorRef)error, (CFStringRef)key) autorelease];
-    }
-    return value;
-}
 
 @implementation NSError
 
@@ -99,12 +56,12 @@ static id userInfoValue(NSError *error, NSString *key)
     return CFErrorGetTypeID();
 }
 
-+ (instancetype)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(NSDictionary *)dict
++ (id)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(NSDictionary *)dict
 {
     return [[[self alloc] initWithDomain:domain code:code userInfo:dict] autorelease];
 }
 
-- (instancetype)initWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(NSDictionary *)dict
+- (id)initWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(NSDictionary *)dict
 {
     self = [super init];
 
@@ -138,38 +95,12 @@ static id userInfoValue(NSError *error, NSString *key)
     return [(NSString *)_CFErrorCreateDebugDescription((CFErrorRef)self) autorelease];
 }
 
-+ (void)setUserInfoValueProviderForDomain:(NSString *)domain provider:(id (^)(NSError *, NSString *))provider
-{
-    pthread_mutex_lock(&_valueProvidersLock);
-    if (provider != nil)
-    {
-        if (_valueProviders == nil)
-        {
-            _valueProviders = [[NSMutableDictionary alloc] init];
-        }
-        id copied = [provider copy];
-        [_valueProviders setObject:copied forKey:domain];
-        [copied release];
-    }
-    else
-    {
-        [_valueProviders removeObjectForKey:domain];
-    }
-    pthread_mutex_unlock(&_valueProvidersLock);
-}
-
-+ (id (^)(NSError *, NSString *))userInfoValueProviderForDomain:(NSString *)domain
-{
-    return [copyValueProvider(domain) autorelease];
-}
-
 - (NSString *)localizedDescription
 {
     NSString *desc = [[self userInfo][NSLocalizedDescriptionKey] copy];
 
     if (desc == nil)
     {
-        // Asks the value provider for the description and the failure reason.
         desc = (NSString *)_CFErrorCreateLocalizedDescription((CFErrorRef)self);
         if (desc == nil)
         {
@@ -180,31 +111,29 @@ static id userInfoValue(NSError *error, NSString *key)
     return [desc autorelease];
 }
 
-// The failure reason and the recovery suggestion come from the userInfo, or else from the callback registered
-// for the error domain (see CFErrorSetCallBackForDomain), as the description does.
 - (NSString *)localizedFailureReason
 {
-    return [(NSString *)_CFErrorCreateLocalizedFailureReason((CFErrorRef)self) autorelease];
+    return [self userInfo][NSLocalizedFailureReasonErrorKey];
 }
 
 - (NSString *)localizedRecoverySuggestion
 {
-    return [(NSString *)_CFErrorCreateLocalizedRecoverySuggestion((CFErrorRef)self) autorelease];
+    return [self userInfo][NSLocalizedRecoverySuggestionErrorKey];
 }
 
 - (NSArray *)localizedRecoveryOptions
 {
-    return userInfoValue(self, NSLocalizedRecoveryOptionsErrorKey);
+    return [self userInfo][NSLocalizedRecoveryOptionsErrorKey];
 }
 
 - (id)recoveryAttempter
 {
-    return userInfoValue(self, NSRecoveryAttempterErrorKey);
+    return [self userInfo][NSRecoveryAttempterErrorKey];
 }
 
 - (NSString *)helpAnchor
 {
-    return userInfoValue(self, NSHelpAnchorErrorKey);
+    return [self userInfo][NSHelpAnchorErrorKey];
 }
 
 - (id)copyWithZone:(NSZone *)zone
@@ -212,74 +141,21 @@ static id userInfoValue(NSError *error, NSString *key)
     return [[NSError allocWithZone:zone] initWithDomain:[self domain] code:[self code] userInfo:[self userInfo]];
 }
 
-- (NSUInteger)hash
-{
-    return [_domain hash] + (NSUInteger)_code;
-}
-
-- (BOOL)isEqual:(id)other
-{
-    if (other == self)
-    {
-        return YES;
-    }
-    if (![other isKindOfClass:[NSError class]])
-    {
-        return NO;
-    }
-    if (_code != [other code] || ![_domain isEqual:[other domain]])
-    {
-        return NO;
-    }
-    // A missing user info and an empty one are the same.
-    NSDictionary *otherInfo = [other userInfo];
-    if ([_userInfo count] == 0 && [otherInfo count] == 0)
-    {
-        return YES;
-    }
-    return [_userInfo isEqual:otherInfo];
-}
-
 + (BOOL)supportsSecureCoding
 {
-    return YES;
+    return NO;
 }
 
 - (id)initWithCoder:(NSCoder *)aDecoder
 {
-    if (![aDecoder allowsKeyedCoding])
-    {
-        [self release];
-        [NSException raise:NSInvalidArgumentException format:@"NSError requires a keyed coder"];
-        return nil;
-    }
-    NSString *domain = [aDecoder decodeObjectOfClass:objc_lookUpClass("NSString") forKey:@"NSDomain"];
-    NSInteger code = [aDecoder decodeIntegerForKey:@"NSCode"];
-    // Values in the user info may only be of these classes; an underlying
-    // error is itself an NSError. NSString and NSNumber are looked up by name:
-    // they live in Foundation, and the 32-bit runtime needs a link-time symbol
-    // for a class named in source.
-    NSSet *infoClasses = [NSSet setWithObjects:
-        [NSDictionary class], [NSArray class], objc_lookUpClass("NSString"), objc_lookUpClass("NSNumber"),
-        [NSData class], [NSDate class], [NSURL class], [NSError class], nil];
-    NSDictionary *userInfo = [aDecoder decodeObjectOfClasses:infoClasses forKey:@"NSUserInfo"];
-    if (domain == nil || (userInfo != nil && ![userInfo isKindOfClass:[NSDictionary class]]))
-    {
-        [self release];
-        return nil;
-    }
-    return [self initWithDomain:domain code:code userInfo:userInfo];
+#warning TODO: FIXME
+    [self release];
+    return nil;
 }
 
 - (void)encodeWithCoder:(NSCoder *)aCoder
 {
-    if (![aCoder allowsKeyedCoding])
-    {
-        [NSException raise:NSInvalidArgumentException format:@"NSError requires a keyed coder"];
-    }
-    [aCoder encodeObject:[self domain] forKey:@"NSDomain"];
-    [aCoder encodeInteger:[self code] forKey:@"NSCode"];
-    [aCoder encodeObject:[self userInfo] forKey:@"NSUserInfo"];
+
 }
 
 @end

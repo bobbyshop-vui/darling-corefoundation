@@ -73,9 +73,6 @@ __kCFReleaseEvent = 29
 
 #if DEPLOYMENT_TARGET_MACOSX || DEPLOYMENT_TARGET_EMBEDDED
 CF_PRIVATE void __CFOAInitializeNSObject(void);  // from NSObject.m
-#if !__OBJC2__
-CF_PRIVATE void __CFInitializeProtocolObjectMethods(void);  // from NSObject.m
-#endif
 
 bool __CFOASafe = false;
 
@@ -495,11 +492,9 @@ CF_PRIVATE void __CFGenericValidateType_(CFTypeRef cf, CFTypeID type, const char
 #include <objc/message.h>
 
 #define CFTYPE_IS_OBJC(obj) (!_CFIsCFObject(obj))
-// objc_msgSend must be called through the method's real (non-variadic) prototype: on arm64 Darwin,
-// variadic arguments are passed on the stack, so the callee would read garbage from its registers.
-#define CFTYPE_OBJC_FUNCDISPATCH(obj, sel) if (CFTYPE_IS_OBJC(obj)) { ((void (*)(CFTypeRef, SEL))objc_msgSend)(obj, sel_getUid(#sel)); return; }
-#define CFTYPE_OBJC_FUNCDISPATCH0(rettype, obj, sel) if (CFTYPE_IS_OBJC(obj)) return ((rettype (*)(CFTypeRef, SEL))objc_msgSend)(obj, sel_getUid(#sel))
-#define CFTYPE_OBJC_FUNCDISPATCH1(rettype, obj, sel, a1) if (CFTYPE_IS_OBJC(obj)) return ((rettype (*)(CFTypeRef, SEL, CFTypeRef))objc_msgSend)(obj, sel_getUid(#sel), a1)
+#define CFTYPE_OBJC_FUNCDISPATCH(obj, sel) if (CFTYPE_IS_OBJC(obj)) { ((void (*)(CFTypeRef, SEL, ...))objc_msgSend)(obj, sel_getUid(#sel)); return; }
+#define CFTYPE_OBJC_FUNCDISPATCH0(rettype, obj, sel) if (CFTYPE_IS_OBJC(obj)) return ((rettype (*)(CFTypeRef, SEL, ...))objc_msgSend)(obj, sel_getUid(#sel))
+#define CFTYPE_OBJC_FUNCDISPATCH1(rettype, obj, sel, a1) if (CFTYPE_IS_OBJC(obj)) return ((rettype (*)(CFTypeRef, SEL, ...))objc_msgSend)(obj, sel_getUid(#sel), a1)
 
 
 CFTypeID CFGetTypeID(CFTypeRef cf) {
@@ -759,8 +754,6 @@ extern CFAllocatorRef __CFAllocatorGetAllocator(CFTypeRef);
 
 CFAllocatorRef CFGetAllocator(CFTypeRef cf) {
     if (NULL == cf) return kCFAllocatorSystemDefault;
-    // An Objective-C object has no CF header that records an allocator
-    if (!_CFIsCFObject(cf)) return kCFAllocatorSystemDefault;
     if (__kCFAllocatorTypeID_CONST == __CFGenericTypeID_inline(cf)) {
 	return __CFAllocatorGetAllocator(cf);
     }
@@ -972,9 +965,6 @@ void __CFInitialize(void) {
         memset(__CFRuntimeClassTable, 0, sizeof(__CFRuntimeClassTable));
         memset(__CFRuntimeObjCClassTable, 0, sizeof(__CFRuntimeObjCClassTable));
 
-#if !__OBJC2__
-        __CFInitializeProtocolObjectMethods();
-#endif
         _CFRuntimeBridgeClasses(0, "__NSCFType");
         for (CFIndex idx = 1; idx < __CFRuntimeClassTableSize; ++idx) {
             __CFRuntimeObjCClassTable[idx] = __CFRuntimeObjCClassTable[0];
@@ -1173,14 +1163,8 @@ void __CFInitialize(void) {
 
         __CFProphylacticAutofsAccess = false;
 
-        Class clsDict, clsArray;
-        SEL selAlloc, selInit;
-        clsDict = objc_lookUpClass("NSDictionary");
-        clsArray = objc_lookUpClass("NSArray");
-        selAlloc = sel_registerName("alloc");
-        selInit = sel_registerName("init");
-        __NSDictionary0__ = ((id (*)(id, SEL))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)(clsDict, selAlloc), selInit);
-        __NSArray0__ = ((id (*)(id, SEL))objc_msgSend)(((id (*)(id, SEL))objc_msgSend)(clsArray, selAlloc), selInit);
+        __NSDictionary0__ = class_createInstance(objc_lookUpClass("__NSDictionary0"), 0);
+        __NSArray0__ = class_createInstance(objc_lookUpClass("__NSArray0"), 0);
 
         __CFInitializing = 0;
         __CFInitialized = 1;
