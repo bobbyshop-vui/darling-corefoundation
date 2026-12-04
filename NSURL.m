@@ -456,7 +456,18 @@ static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErro
     else if (CFEqual(key, kCFURLParentDirectoryURLKey))
     {
         // Key for the parent directory of the resource, returned as a CFURL object, or nil if the resource is the root directory of its volume.
-        value = CFURLCreateCopyDeletingLastPathComponent(kCFAllocatorDefault, url);
+        UInt8 path[PATH_MAX] = { 0 };
+        char volume[PATH_MAX] = { 0 };
+
+        if (CFURLGetFileSystemRepresentation(url, true, path, PATH_MAX))
+        {
+            strlcpy(volume, (const char *)path, sizeof(volume));
+            if (strcmp((const char *)path, "/") != 0 &&
+                !(CFURLFindVolumePath(volume) && strcmp((const char *)path, volume) == 0))
+            {
+                value = CFURLCreateCopyDeletingLastPathComponent(kCFAllocatorDefault, url);
+            }
+        }
     }
     else if (CFEqual(key, kCFURLVolumeURLKey))
     {
