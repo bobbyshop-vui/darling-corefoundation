@@ -1163,14 +1163,8 @@ void __CFInitialize(void) {
 
         __CFProphylacticAutofsAccess = false;
 
-        Class clsDict, clsArray;
-        SEL selAlloc, selInit;
-        clsDict = objc_lookUpClass("NSDictionary");
-        clsArray = objc_lookUpClass("NSArray");
-        selAlloc = sel_registerName("alloc");
-        selInit = sel_registerName("init");
-        __NSDictionary0__ = objc_msgSend(objc_msgSend(clsDict, selAlloc), selInit);
-        __NSArray0__ = objc_msgSend(objc_msgSend(clsArray, selAlloc), selInit);
+        __NSDictionary0__ = class_createInstance(objc_lookUpClass("__NSDictionary0"), 0);
+        __NSArray0__ = class_createInstance(objc_lookUpClass("__NSArray0"), 0);
 
         __CFInitializing = 0;
         __CFInitialized = 1;
