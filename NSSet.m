@@ -332,8 +332,12 @@ SINGLETON_RR()
 {
     id obj = nil;
     NSFastEnumerationState state = { 0 };
-    [self countByEnumeratingWithState:&state objects:&obj count:1];
-    return obj;
+    // The set may point to its own storage and leave the buffer alone.
+    if ([self countByEnumeratingWithState:&state objects:&obj count:1] == 0)
+    {
+        return nil;
+    }
+    return state.itemsPtr[0];
 }
 
 - (BOOL)containsObject:(id)anObject
@@ -842,6 +846,20 @@ SINGLETON_RR()
 + (id)setWithCapacity:(NSUInteger)numItems
 {
     return [[[self alloc] initWithCapacity:numItems] autorelease];
+}
+
+// Subclasses only have to provide -initWithCapacity: and the primitive methods.
+- (id)initWithObjects:(const id [])objects count:(NSUInteger)cnt
+{
+    self = [self initWithCapacity:cnt];
+    if (self != nil)
+    {
+        for (NSUInteger idx = 0; idx < cnt; idx++)
+        {
+            [self addObject:objects[idx]];
+        }
+    }
+    return self;
 }
 
 - (id)initWithCapacity:(NSUInteger)numItems
